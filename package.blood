@@ -1,0 +1,15 @@
+/// Pure Blood zero-allocation IEEE EUI-48 / MAC-48 and EUI-64 address library
+/// with full semantic parity against `eui48 1.1.0` (`MacAddress`,
+/// `MacAddressFormat`, `Eui64`, SWAR + 256-byte LUT branchless parser,
+/// legacy `eui48 1.1.0` compatibility parser, zero-allocation `format_into`
+/// across all canonical/colon/dot/bare/`0x`/uppercase formats, O(1) IEEE 802 &
+/// RFC 1112/2464/4291 predicates, OUI/NIC extraction, EUI-64 encapsulation, and
+/// IPv6 SLAAC Modified EUI-64 link-local derivation).
+/// Zero capabilities (`caps: []`), zero `unsafe`, zero external dependencies,
+/// freestanding `wasm32-unknown-unknown` compatible.
+Package {
+    name: "eui48_mac"
+    version: "0.1.0"
+    src: "."
+    caps: []
+}

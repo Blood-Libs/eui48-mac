@@ -1,0 +1,633 @@
+/// Core types, constants, errors, O(1) predicates, and EUI-48 / EUI-64 / IPv6
+/// SLAAC conversions for `eui48_mac`.
+///
+/// Full semantic parity with `eui48 1.1.0` (`abaumhauer/eui48`, MIT/Apache-2.0)
+/// extended with first-class `Eui64` value semantics, RFC 4291 Modified EUI-64,
+/// IPv6 link-local `fe80::` 16-byte derivation, RFC 1112 IPv4 multicast & RFC
+/// 2464 IPv6 multicast predicates, OUI/NIC extraction, and packed `u64`
+/// conversions.
+namespace eui48_mac
+
+// ---------------------------------------------------------------------------
+// Length Constants
+// ---------------------------------------------------------------------------
+
+/// Byte length of an IEEE EUI-48 / MAC-48 address (`6`).
+pub const EUI48_LEN: u64 = 6u64
+
+/// Byte length of an IEEE EUI-64 address (`8`).
+pub const EUI64_LEN: u64 = 8u64
+
+/// Byte length of an IPv6 address (`16`).
+pub const IPV6_LEN: u64 = 16u64
+
+/// Maximum 48-bit unsigned integer representable as a [[MacAddress]].
+pub const MAX_EUI48_U64: u64 = 0x0000_FFFF_FFFF_FFFFu64
+
+// ---------------------------------------------------------------------------
+// Zero-Alloc Error Types
+// ---------------------------------------------------------------------------
+
+/// Error returned when parsing a [[MacAddress]] or [[Eui64]] fails.
+///
+/// Zero heap allocations (`@derive(Copy)`).
+@derive(Copy, Eq, Hash, Show)
+pub enum ParseError {
+    /// Input byte length is not a valid address length.
+    InvalidLength(u64)
+    /// Input contained a non-hexadecimal byte or malformed prefix at the given byte offset.
+    InvalidCharacter(u64)
+    /// Input contained an unexpected or mismatched separator at the given byte offset.
+    InvalidSeparator(u64)
+    /// Legacy `eui48 1.1.0` compatibility parser matched a byte count other than `6`,
+    /// carrying the matched count and up to 6 decoded partial octets.
+    InvalidByteCount(u64, [u8; 6])
+}
+
+/// Human-readable description of a [[ParseError]].
+pub fn ParseError.to_str(err: ParseError) -> str {
+    match err {
+        .InvalidLength(found) => "invalid length: found $found bytes",
+        .InvalidCharacter(at) => "invalid hexadecimal character at byte $at",
+        .InvalidSeparator(at) => "invalid or mismatched separator at byte $at",
+        .InvalidByteCount(found, _) => "invalid byte count: matched $found bytes",
+    }
+}
+
+/// Error returned when a zero-allocation `format_into` destination buffer is too small.
+@derive(Copy, Eq, Hash, Show)
+pub struct FormatError {
+    pub needed: u64
+    pub available: u64
+}
+
+/// Construct a [[FormatError]].
+@inline(always)
+pub fn FormatError.new(needed: u64, available: u64) -> FormatError {
+    FormatError { needed: needed, available: available }
+}
+
+/// Human-readable description of a [[FormatError]].
+pub fn FormatError.to_str(err: FormatError) -> str {
+    "format buffer too small: needed ${err.needed} bytes, available ${err.available}"
+}
+
+// ---------------------------------------------------------------------------
+// Output Formats
+// ---------------------------------------------------------------------------
+
+/// Textual format used when formatting a [[MacAddress]].
+///
+/// Matches all four `eui48 1.1.0` `MacAddressFormat` variants (`Canonical`,
+/// `HexString`, `DotNotation`, `Hexadecimal`) plus uppercase and bare-hex
+/// variants.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum MacAddressFormat {
+    /// IEEE 802 canonical hyphen notation: `xx-xx-xx-xx-xx-xx` (`17` bytes, lowercase).
+    Canonical
+    /// Colon-separated hex string (`eui48 1.1.0` `HexString`): `xx:xx:xx:xx:xx:xx` (`17` bytes, lowercase).
+    HexString
+    /// Uppercase hyphen notation: `XX-XX-XX-XX-XX-XX` (`17` bytes).
+    UpperCanonical
+    /// Uppercase colon notation: `XX:XX:XX:XX:XX:XX` (`17` bytes).
+    UpperColon
+    /// Cisco dot notation: `xxxx.xxxx.xxxx` (`14` bytes, lowercase).
+    DotNotation
+    /// Unseparated bare hexadecimal: `xxxxxxxxxxxx` (`12` bytes, lowercase).
+    BareHex
+    /// `0x`-prefixed hexadecimal (`eui48 1.1.0` `Hexadecimal`): `0xxxxxxxxxxxxx` (`14` bytes, lowercase).
+    Hexadecimal
+}
+
+/// Exact encoded ASCII byte length produced by [[MacAddressFormat]].
+@inline(always)
+pub fn MacAddressFormat.encoded_len(fmt: MacAddressFormat) -> u64 {
+    match fmt {
+        .Canonical => 17u64,
+        .HexString => 17u64,
+        .UpperCanonical => 17u64,
+        .UpperColon => 17u64,
+        .DotNotation => 14u64,
+        .BareHex => 12u64,
+        .Hexadecimal => 14u64,
+    }
+}
+
+/// Textual format used when formatting an [[Eui64]].
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum Eui64Format {
+    /// IEEE canonical hyphen notation: `xx-xx-xx-xx-xx-xx-xx-xx` (`23` bytes, lowercase).
+    Canonical
+    /// Colon-separated hex string: `xx:xx:xx:xx:xx:xx:xx:xx` (`23` bytes, lowercase).
+    HexString
+    /// Uppercase hyphen notation: `XX-XX-XX-XX-XX-XX-XX-XX` (`23` bytes).
+    UpperCanonical
+    /// Uppercase colon notation: `XX:XX:XX:XX:XX:XX:XX:XX` (`23` bytes).
+    UpperColon
+    /// IPv6 Interface Identifier notation: `xxxx:xxxx:xxxx:xxxx` (`19` bytes, lowercase).
+    InterfaceId
+    /// Cisco-style 16-bit dot notation: `xxxx.xxxx.xxxx.xxxx` (`19` bytes, lowercase).
+    DotNotation
+    /// Unseparated bare hexadecimal: `xxxxxxxxxxxxxxxx` (`16` bytes, lowercase).
+    BareHex
+    /// `0x`-prefixed hexadecimal: `0xxxxxxxxxxxxxxxxx` (`18` bytes, lowercase).
+    Hexadecimal
+}
+
+/// Exact encoded ASCII byte length produced by [[Eui64Format]].
+@inline(always)
+pub fn Eui64Format.encoded_len(fmt: Eui64Format) -> u64 {
+    match fmt {
+        .Canonical => 23u64,
+        .HexString => 23u64,
+        .UpperCanonical => 23u64,
+        .UpperColon => 23u64,
+        .InterfaceId => 19u64,
+        .DotNotation => 19u64,
+        .BareHex => 16u64,
+        .Hexadecimal => 18u64,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// MacAddress (IEEE EUI-48 / MAC-48)
+// ---------------------------------------------------------------------------
+
+/// A 48-bit IEEE EUI-48 / MAC-48 hardware address stored as `[u8; 6]`.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct MacAddress {
+    pub bytes: [u8; 6]
+}
+
+/// Create a [[MacAddress]] directly from 6 octets.
+@inline(always)
+pub fn MacAddress.new(bytes: [u8; 6]) -> MacAddress {
+    MacAddress { bytes: bytes }
+}
+
+/// Create a [[MacAddress]] from a byte slice of exact length `6`.
+@inline(always)
+pub fn MacAddress.from_bytes(bytes: [u8]) -> MacAddress fails { ParseError } {
+    if bytes.len() != EUI48_LEN {
+        fail .InvalidLength(bytes.len())
+    }
+    MacAddress {
+        bytes: [
+            bytes[0u64],
+            bytes[1u64],
+            bytes[2u64],
+            bytes[3u64],
+            bytes[4u64],
+            bytes[5u64],
+        ],
+    }
+}
+
+/// Return the nil (all-zero) address `00-00-00-00-00-00`.
+@inline(always)
+pub fn MacAddress.nil() -> MacAddress {
+    MacAddress { bytes: [0u8; 6] }
+}
+
+/// Return the default [[MacAddress]] (same as [[MacAddress.nil]]).
+@inline(always)
+pub fn MacAddress.default() -> MacAddress {
+    MacAddress.nil()
+}
+
+/// Return the Ethernet broadcast address `ff-ff-ff-ff-ff-ff`.
+@inline(always)
+pub fn MacAddress.broadcast() -> MacAddress {
+    MacAddress { bytes: [0xFFu8; 6] }
+}
+
+/// Construct a [[MacAddress]] from a 3-byte OUI prefix and a 3-byte NIC suffix.
+@inline(always)
+pub fn MacAddress.from_oui_nic(oui: [u8; 3], nic: [u8; 3]) -> MacAddress {
+    MacAddress {
+        bytes: [oui[0u64], oui[1u64], oui[2u64], nic[0u64], nic[1u64], nic[2u64]],
+    }
+}
+
+/// Construct a [[MacAddress]] from the lower 48 bits of `v` in network (big-endian) order.
+@inline(always)
+pub fn MacAddress.from_u64(v: u64) -> MacAddress {
+    MacAddress {
+        bytes: [
+            ((v >> 40u64) & 0xFFu64).to_u8(),
+            ((v >> 32u64) & 0xFFu64).to_u8(),
+            ((v >> 24u64) & 0xFFu64).to_u8(),
+            ((v >> 16u64) & 0xFFu64).to_u8(),
+            ((v >> 8u64) & 0xFFu64).to_u8(),
+            (v & 0xFFu64).to_u8(),
+        ],
+    }
+}
+
+/// Construct a [[MacAddress]] from `v` if `v <= 0x0000_FFFF_FFFF_FFFF`, otherwise `.None`.
+@inline(always)
+pub fn MacAddress.from_u64_checked(v: u64) -> Option<MacAddress> {
+    if v > MAX_EUI48_U64 {
+        return .None
+    }
+    .Some(MacAddress.from_u64(v))
+}
+
+/// Pack this [[MacAddress]] into the lower 48 bits of a `u64` in network (big-endian) order.
+@inline(always)
+pub fn MacAddress.to_u64(m: MacAddress) -> u64 {
+    (m.bytes[0u64].to_u64() << 40u64)
+        | (m.bytes[1u64].to_u64() << 32u64)
+        | (m.bytes[2u64].to_u64() << 24u64)
+        | (m.bytes[3u64].to_u64() << 16u64)
+        | (m.bytes[4u64].to_u64() << 8u64)
+        | m.bytes[5u64].to_u64()
+}
+
+/// Return the 6 raw octets as `[u8; 6]`.
+@inline(always)
+pub fn MacAddress.as_bytes(m: MacAddress) -> [u8; 6] {
+    m.bytes
+}
+
+/// Return the 6 raw octets as `[u8; 6]` (parity with `eui48::MacAddress::to_array`).
+@inline(always)
+pub fn MacAddress.to_array(m: MacAddress) -> [u8; 6] {
+    m.bytes
+}
+
+/// Return the 24-bit Organizationally Unique Identifier (first 3 octets).
+@inline(always)
+pub fn MacAddress.oui(m: MacAddress) -> [u8; 3] {
+    [m.bytes[0u64], m.bytes[1u64], m.bytes[2u64]]
+}
+
+/// Return the 24-bit Network Interface Controller specific suffix (last 3 octets).
+@inline(always)
+pub fn MacAddress.nic(m: MacAddress) -> [u8; 3] {
+    [m.bytes[3u64], m.bytes[4u64], m.bytes[5u64]]
+}
+
+/// Return `true` if the address is all zeros (`00:00:00:00:00:00`).
+@inline(always)
+pub fn MacAddress.is_nil(m: MacAddress) -> bool {
+    (m.bytes[0u64] | m.bytes[1u64] | m.bytes[2u64] | m.bytes[3u64] | m.bytes[4u64] | m.bytes[5u64])
+        == 0u8
+}
+
+/// Return `true` if the address is all ones (`ff:ff:ff:ff:ff:ff`).
+@inline(always)
+pub fn MacAddress.is_broadcast(m: MacAddress) -> bool {
+    (m.bytes[0u64] & m.bytes[1u64] & m.bytes[2u64] & m.bytes[3u64] & m.bytes[4u64] & m.bytes[5u64])
+        == 0xFFu8
+}
+
+/// Return `true` if the Individual/Group (I/G) bit (LSB of octet 0) is `0` (unicast).
+@inline(always)
+pub fn MacAddress.is_unicast(m: MacAddress) -> bool {
+    (m.bytes[0u64] & 0x01u8) == 0u8
+}
+
+/// Return `true` if the Individual/Group (I/G) bit (LSB of octet 0) is `1` (multicast).
+@inline(always)
+pub fn MacAddress.is_multicast(m: MacAddress) -> bool {
+    (m.bytes[0u64] & 0x01u8) == 1u8
+}
+
+/// Return `true` if the Universal/Local (U/L) bit (bit 1 of octet 0) is `0` (OUI-assigned).
+@inline(always)
+pub fn MacAddress.is_universal(m: MacAddress) -> bool {
+    (m.bytes[0u64] & 0x02u8) == 0u8
+}
+
+/// Return `true` if the Universal/Local (U/L) bit (bit 1 of octet 0) is `1` (locally administered).
+@inline(always)
+pub fn MacAddress.is_local(m: MacAddress) -> bool {
+    (m.bytes[0u64] & 0x02u8) == 0x02u8
+}
+
+/// Return `true` if the address is a valid assignable unicast interface MAC
+/// (unicast and non-nil; broadcast is automatically excluded as multicast).
+@inline(always)
+pub fn MacAddress.is_interface(m: MacAddress) -> bool {
+    m.is_unicast() && !m.is_nil()
+}
+
+/// Return `true` if this address falls in the RFC 1112 / RFC 7042 IPv4 multicast
+/// Ethernet range `01:00:5e:00:00:00` through `01:00:5e:7f:ff:ff`.
+@inline(always)
+pub fn MacAddress.is_ipv4_multicast(m: MacAddress) -> bool {
+    m.bytes[0u64] == 0x01u8
+        && m.bytes[1u64] == 0x00u8
+        && m.bytes[2u64] == 0x5Eu8
+        && (m.bytes[3u64] & 0x80u8) == 0u8
+}
+
+/// Return `true` if this address falls in the RFC 2464 / RFC 7042 IPv6 multicast
+/// Ethernet range `33:33:xx:xx:xx:xx`.
+@inline(always)
+pub fn MacAddress.is_ipv6_multicast(m: MacAddress) -> bool {
+    m.bytes[0u64] == 0x33u8 && m.bytes[1u64] == 0x33u8
+}
+
+/// Return a copy with the Universal/Local bit set (locally administered).
+@inline(always)
+pub fn MacAddress.with_local(m: MacAddress) -> MacAddress {
+    MacAddress {
+        bytes: [
+            m.bytes[0u64] | 0x02u8,
+            m.bytes[1u64],
+            m.bytes[2u64],
+            m.bytes[3u64],
+            m.bytes[4u64],
+            m.bytes[5u64],
+        ],
+    }
+}
+
+/// Return a copy with the Universal/Local bit cleared (universally administered).
+@inline(always)
+pub fn MacAddress.with_universal(m: MacAddress) -> MacAddress {
+    MacAddress {
+        bytes: [
+            m.bytes[0u64] & 0xFDu8,
+            m.bytes[1u64],
+            m.bytes[2u64],
+            m.bytes[3u64],
+            m.bytes[4u64],
+            m.bytes[5u64],
+        ],
+    }
+}
+
+/// Convert this EUI-48 address to an IEEE [[Eui64]] by inserting `0xFF, 0xFE`
+/// between the OUI and NIC octets (without flipping the U/L bit).
+@inline(always)
+pub fn MacAddress.to_eui64(m: MacAddress) -> Eui64 {
+    Eui64 {
+        bytes: [
+            m.bytes[0u64],
+            m.bytes[1u64],
+            m.bytes[2u64],
+            0xFFu8,
+            0xFEu8,
+            m.bytes[3u64],
+            m.bytes[4u64],
+            m.bytes[5u64],
+        ],
+    }
+}
+
+/// Convert this EUI-48 address to an RFC 4291 / IPv6 SLAAC Modified [[Eui64]]
+/// interface identifier: flips the U/L bit (`bytes[0] ^ 0x02`) and inserts
+/// `0xFF, 0xFE` between the OUI and NIC octets.
+@inline(always)
+pub fn MacAddress.to_modified_eui64(m: MacAddress) -> Eui64 {
+    Eui64 {
+        bytes: [
+            m.bytes[0u64] ^ 0x02u8,
+            m.bytes[1u64],
+            m.bytes[2u64],
+            0xFFu8,
+            0xFEu8,
+            m.bytes[3u64],
+            m.bytes[4u64],
+            m.bytes[5u64],
+        ],
+    }
+}
+
+/// Derive the 16-byte RFC 4291 IPv6 link-local address (`fe80::/64` + Modified EUI-64).
+@inline(always)
+pub fn MacAddress.to_ipv6_link_local(m: MacAddress) -> [u8; 16] {
+    [
+        0xFEu8,
+        0x80u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        m.bytes[0u64] ^ 0x02u8,
+        m.bytes[1u64],
+        m.bytes[2u64],
+        0xFFu8,
+        0xFEu8,
+        m.bytes[3u64],
+        m.bytes[4u64],
+        m.bytes[5u64],
+    ]
+}
+
+/// Return the default `Display` format (`MacAddressFormat.Canonical`, matching `eui48 1.1.0`).
+@inline(always)
+pub fn MacAddress.get_display_format() -> MacAddressFormat {
+    .Canonical
+}
+
+// ---------------------------------------------------------------------------
+// Eui64 (IEEE EUI-64 / IPv6 Interface Identifier)
+// ---------------------------------------------------------------------------
+
+/// A 64-bit IEEE EUI-64 extended unique identifier stored as `[u8; 8]`.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct Eui64 {
+    pub bytes: [u8; 8]
+}
+
+/// Create an [[Eui64]] directly from 8 octets.
+@inline(always)
+pub fn Eui64.new(bytes: [u8; 8]) -> Eui64 {
+    Eui64 { bytes: bytes }
+}
+
+/// Create an [[Eui64]] from a byte slice of exact length `8`.
+@inline(always)
+pub fn Eui64.from_bytes(bytes: [u8]) -> Eui64 fails { ParseError } {
+    if bytes.len() != EUI64_LEN {
+        fail .InvalidLength(bytes.len())
+    }
+    Eui64 {
+        bytes: [
+            bytes[0u64],
+            bytes[1u64],
+            bytes[2u64],
+            bytes[3u64],
+            bytes[4u64],
+            bytes[5u64],
+            bytes[6u64],
+            bytes[7u64],
+        ],
+    }
+}
+
+/// Return the nil (all-zero) EUI-64 address.
+@inline(always)
+pub fn Eui64.nil() -> Eui64 {
+    Eui64 { bytes: [0u8; 8] }
+}
+
+/// Return the default [[Eui64]] (same as [[Eui64.nil]]).
+@inline(always)
+pub fn Eui64.default() -> Eui64 {
+    Eui64.nil()
+}
+
+/// Return the all-ones broadcast EUI-64 address.
+@inline(always)
+pub fn Eui64.broadcast() -> Eui64 {
+    Eui64 { bytes: [0xFFu8; 8] }
+}
+
+/// Construct an [[Eui64]] from a 64-bit unsigned integer in network (big-endian) order.
+@inline(always)
+pub fn Eui64.from_u64(v: u64) -> Eui64 {
+    Eui64 {
+        bytes: [
+            ((v >> 56u64) & 0xFFu64).to_u8(),
+            ((v >> 48u64) & 0xFFu64).to_u8(),
+            ((v >> 40u64) & 0xFFu64).to_u8(),
+            ((v >> 32u64) & 0xFFu64).to_u8(),
+            ((v >> 24u64) & 0xFFu64).to_u8(),
+            ((v >> 16u64) & 0xFFu64).to_u8(),
+            ((v >> 8u64) & 0xFFu64).to_u8(),
+            (v & 0xFFu64).to_u8(),
+        ],
+    }
+}
+
+/// Pack this [[Eui64]] into a `u64` in network (big-endian) order.
+@inline(always)
+pub fn Eui64.to_u64(e: Eui64) -> u64 {
+    (e.bytes[0u64].to_u64() << 56u64)
+        | (e.bytes[1u64].to_u64() << 48u64)
+        | (e.bytes[2u64].to_u64() << 40u64)
+        | (e.bytes[3u64].to_u64() << 32u64)
+        | (e.bytes[4u64].to_u64() << 24u64)
+        | (e.bytes[5u64].to_u64() << 16u64)
+        | (e.bytes[6u64].to_u64() << 8u64)
+        | e.bytes[7u64].to_u64()
+}
+
+/// Return the 8 raw octets as `[u8; 8]`.
+@inline(always)
+pub fn Eui64.as_bytes(e: Eui64) -> [u8; 8] {
+    e.bytes
+}
+
+/// Return the 8 raw octets as `[u8; 8]`.
+@inline(always)
+pub fn Eui64.to_array(e: Eui64) -> [u8; 8] {
+    e.bytes
+}
+
+/// Return the 24-bit OUI prefix (first 3 octets).
+@inline(always)
+pub fn Eui64.oui(e: Eui64) -> [u8; 3] {
+    [e.bytes[0u64], e.bytes[1u64], e.bytes[2u64]]
+}
+
+/// Return `true` if all 8 octets are `0x00`.
+@inline(always)
+pub fn Eui64.is_nil(e: Eui64) -> bool {
+    e.to_u64() == 0u64
+}
+
+/// Return `true` if all 8 octets are `0xFF`.
+@inline(always)
+pub fn Eui64.is_broadcast(e: Eui64) -> bool {
+    e.to_u64() == std.u64.MAX
+}
+
+/// Return `true` if the Individual/Group bit (bit 0 of octet 0) is `0`.
+@inline(always)
+pub fn Eui64.is_unicast(e: Eui64) -> bool {
+    (e.bytes[0u64] & 0x01u8) == 0u8
+}
+
+/// Return `true` if the Individual/Group bit (bit 0 of octet 0) is `1`.
+@inline(always)
+pub fn Eui64.is_multicast(e: Eui64) -> bool {
+    (e.bytes[0u64] & 0x01u8) == 1u8
+}
+
+/// Return `true` if the Universal/Local bit (bit 1 of octet 0) is `0`.
+@inline(always)
+pub fn Eui64.is_universal(e: Eui64) -> bool {
+    (e.bytes[0u64] & 0x02u8) == 0u8
+}
+
+/// Return `true` if the Universal/Local bit (bit 1 of octet 0) is `1`.
+@inline(always)
+pub fn Eui64.is_local(e: Eui64) -> bool {
+    (e.bytes[0u64] & 0x02u8) == 0x02u8
+}
+
+/// Return `true` if bytes 3..5 equal `[0xFF, 0xFE]` (EUI-48 encapsulated).
+@inline(always)
+pub fn Eui64.is_eui48_mapped(e: Eui64) -> bool {
+    e.bytes[3u64] == 0xFFu8 && e.bytes[4u64] == 0xFEu8
+}
+
+/// Extract the embedded [[MacAddress]] from an IEEE EUI-48-mapped [[Eui64]]
+/// (requires `bytes[3] == 0xFF && bytes[4] == 0xFE`; preserves the U/L bit).
+@inline(always)
+pub fn Eui64.to_mac(e: Eui64) -> Option<MacAddress> {
+    if !e.is_eui48_mapped() {
+        return .None
+    }
+    .Some(MacAddress {
+        bytes: [
+            e.bytes[0u64],
+            e.bytes[1u64],
+            e.bytes[2u64],
+            e.bytes[5u64],
+            e.bytes[6u64],
+            e.bytes[7u64],
+        ],
+    })
+}
+
+/// Recover the original [[MacAddress]] from an RFC 4291 Modified [[Eui64]]
+/// interface identifier (requires `bytes[3] == 0xFF && bytes[4] == 0xFE`;
+/// flips the U/L bit `bytes[0] ^ 0x02` back).
+@inline(always)
+pub fn Eui64.from_modified_to_mac(e: Eui64) -> Option<MacAddress> {
+    if !e.is_eui48_mapped() {
+        return .None
+    }
+    .Some(MacAddress {
+        bytes: [
+            e.bytes[0u64] ^ 0x02u8,
+            e.bytes[1u64],
+            e.bytes[2u64],
+            e.bytes[5u64],
+            e.bytes[6u64],
+            e.bytes[7u64],
+        ],
+    })
+}
+
+/// Build the 16-byte IPv6 link-local address (`fe80::/64` + this [[Eui64]]).
+@inline(always)
+pub fn Eui64.to_ipv6_link_local(e: Eui64) -> [u8; 16] {
+    [
+        0xFEu8,
+        0x80u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        e.bytes[0u64],
+        e.bytes[1u64],
+        e.bytes[2u64],
+        e.bytes[3u64],
+        e.bytes[4u64],
+        e.bytes[5u64],
+        e.bytes[6u64],
+        e.bytes[7u64],
+    ]
+}

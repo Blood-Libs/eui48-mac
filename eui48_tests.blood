@@ -1,0 +1,735 @@
+/// Comprehensive unit and upstream parity test suite for `eui48_mac`.
+///
+/// Ports 100% of the upstream `eui48 1.1.0` test suite (`src/lib.rs`) plus
+/// strict IEEE/Cisco/bare/`0x` parser validation, all 7 `MacAddressFormat`
+/// and 8 `Eui64Format` outputs, RFC 1112/2464 multicast predicates, RFC 4291
+/// SLAAC Modified EUI-64 & IPv6 link-local derivation, and exhaustive 256-byte
+/// SWAR lane validation.
+namespace eui48_mac
+
+// ---------------------------------------------------------------------------
+// 1. Upstream `eui48 1.1.0` Test Suite (100% Ported)
+// ---------------------------------------------------------------------------
+
+test "upstream_new" {
+    let eui: [u8; 6] = [0x12u8, 0x34u8, 0x56u8, 0xABu8, 0xCDu8, 0xEFu8]
+    let mac: MacAddress = MacAddress.new(eui)
+    assert mac.bytes == eui
+    assert mac.bytes[0u64] == 0x12u8
+    assert mac.bytes[5u64] == 0xEFu8
+}
+
+test "upstream_from_bytes" {
+    let ok_bytes: [u8; 6] = [0x12u8, 0x34u8, 0x56u8, 0xABu8, 0xCDu8, 0xEFu8]
+    let mac: MacAddress = MacAddress.from_bytes(ok_bytes)?
+    assert mac.to_hex_string() == "12:34:56:ab:cd:ef"
+
+    let short_bytes: [u8; 5] = [0x12u8, 0x34u8, 0x56u8, 0xABu8, 0xCDu8]
+    assert (try MacAddress.from_bytes(short_bytes)) == .Err(.InvalidLength(5u64))
+
+    let long_bytes: [u8; 7] = [0x12u8, 0x34u8, 0x56u8, 0xABu8, 0xCDu8, 0xEFu8, 0x00u8]
+    assert (try MacAddress.from_bytes(long_bytes)) == .Err(.InvalidLength(7u64))
+}
+
+test "upstream_nil" {
+    let nil: MacAddress = MacAddress.nil()
+    let not_nil: MacAddress = MacAddress.broadcast()
+    assert nil.to_hex_string() == "00:00:00:00:00:00"
+    assert nil.is_nil()
+    assert !not_nil.is_nil()
+}
+
+test "upstream_default" {
+    let def: MacAddress = MacAddress.default()
+    assert def.is_nil()
+    assert def == MacAddress.nil()
+}
+
+test "upstream_broadcast" {
+    let bcast: MacAddress = MacAddress.broadcast()
+    let not_bcast: MacAddress = MacAddress.nil()
+    assert bcast.to_hex_string() == "ff:ff:ff:ff:ff:ff"
+    assert bcast.is_broadcast()
+    assert !not_bcast.is_broadcast()
+}
+
+test "upstream_is_nil" {
+    let nil: MacAddress = MacAddress.nil()
+    let not_nil: MacAddress = MacAddress.parse_str("01:00:5E:AB:CD:EF")?
+    assert nil.is_nil()
+    assert !not_nil.is_nil()
+}
+
+test "upstream_is_broadcast" {
+    let bcast: MacAddress = MacAddress.broadcast()
+    let not_bcast: MacAddress = MacAddress.parse_str("01:00:5E:AB:CD:EF")?
+    assert bcast.is_broadcast()
+    assert !not_bcast.is_broadcast()
+}
+
+test "upstream_is_unicast" {
+    let mac_u: MacAddress = MacAddress.parse_str("FE:00:5E:AB:CD:EF")?
+    let mac_m: MacAddress = MacAddress.parse_str("01:00:5E:AB:CD:EF")?
+    assert mac_u.is_unicast()
+    assert !mac_m.is_unicast()
+    assert mac_u.to_hex_string() == "fe:00:5e:ab:cd:ef"
+    let mac_ff: MacAddress = MacAddress.parse_str("FF:00:5E:AB:CD:EF")?
+    assert !mac_ff.is_unicast()
+    assert mac_ff.to_hex_string() == "ff:00:5e:ab:cd:ef"
+    assert MacAddress.nil().is_unicast()
+    assert !MacAddress.broadcast().is_unicast()
+}
+
+test "upstream_is_multicast" {
+    let mac_u: MacAddress = MacAddress.parse_str("FE:00:5E:AB:CD:EF")?
+    let mac_m: MacAddress = MacAddress.parse_str("01:00:5E:AB:CD:EF")?
+    assert !mac_u.is_multicast()
+    assert mac_m.is_multicast()
+    assert !MacAddress.nil().is_multicast()
+    assert mac_m.to_hex_string() == "01:00:5e:ab:cd:ef"
+    let mac_f0: MacAddress = MacAddress.parse_str("F0:00:5E:AB:CD:EF")?
+    assert !mac_f0.is_multicast()
+    assert mac_f0.to_hex_string() == "f0:00:5e:ab:cd:ef"
+    assert MacAddress.broadcast().is_multicast()
+}
+
+test "upstream_is_universal" {
+    let univ: MacAddress = MacAddress.parse_str("11:24:56:AB:CD:EF")?
+    let not_univ: MacAddress = MacAddress.parse_str("12:24:56:AB:CD:EF")?
+    assert univ.is_universal()
+    assert !not_univ.is_universal()
+    assert univ.to_hex_string() == "11:24:56:ab:cd:ef"
+}
+
+test "upstream_is_local" {
+    let loc: MacAddress = MacAddress.parse_str("06:34:56:AB:CD:EF")?
+    let not_loc: MacAddress = MacAddress.parse_str("00:34:56:AB:CD:EF")?
+    assert loc.is_local()
+    assert !not_loc.is_local()
+    assert loc.to_hex_string() == "06:34:56:ab:cd:ef"
+}
+
+test "upstream_to_canonical" {
+    let mac: MacAddress = MacAddress.new([0x12u8, 0x34u8, 0x56u8, 0xABu8, 0xCDu8, 0xEFu8])
+    assert mac.to_canonical() == "12-34-56-ab-cd-ef"
+}
+
+test "upstream_to_hex_string" {
+    let mac: MacAddress = MacAddress.new([0x12u8, 0x34u8, 0x56u8, 0xABu8, 0xCDu8, 0xEFu8])
+    assert mac.to_hex_string() == "12:34:56:ab:cd:ef"
+    assert mac.to_colon() == "12:34:56:ab:cd:ef"
+}
+
+test "upstream_to_dot_string" {
+    let mac: MacAddress = MacAddress.new([0x12u8, 0x34u8, 0x56u8, 0xABu8, 0xCDu8, 0xEFu8])
+    assert mac.to_dot_string() == "1234.56ab.cdef"
+}
+
+test "upstream_to_hexadecimal" {
+    let mac: MacAddress = MacAddress.new([0x12u8, 0x34u8, 0x56u8, 0xABu8, 0xCDu8, 0xEFu8])
+    assert mac.to_hexadecimal() == "0x123456abcdef"
+}
+
+test "upstream_to_interfaceid" {
+    let mac: MacAddress = MacAddress.new([0x12u8, 0x34u8, 0x56u8, 0xABu8, 0xCDu8, 0xEFu8])
+    assert mac.to_interfaceid() == "1034:56ff:feab:cdef"
+    assert mac.to_interface_id() == "1034:56ff:feab:cdef"
+}
+
+test "upstream_to_link_local" {
+    let mac: MacAddress = MacAddress.new([0x12u8, 0x34u8, 0x56u8, 0xABu8, 0xCDu8, 0xEFu8])
+    assert mac.to_link_local() == "fe80::1034:56ff:feab:cdef"
+}
+
+test "upstream_to_string_all_formats" {
+    let mac: MacAddress = MacAddress.new([0x12u8, 0x34u8, 0x56u8, 0xABu8, 0xCDu8, 0xEFu8])
+    assert mac.to_string(.Hexadecimal) == "0x123456abcdef"
+    assert mac.to_string(.DotNotation) == "1234.56ab.cdef"
+    assert mac.to_string(.HexString) == "12:34:56:ab:cd:ef"
+    assert mac.to_string(.Canonical) == "12-34-56-ab-cd-ef"
+    assert mac.to_string(.UpperCanonical) == "12-34-56-AB-CD-EF"
+    assert mac.to_string(.UpperColon) == "12:34:56:AB:CD:EF"
+    assert mac.to_string(.BareHex) == "123456abcdef"
+    assert mac.to_str() == "12-34-56-ab-cd-ef"
+    assert mac.to_upper_canonical() == "12-34-56-AB-CD-EF"
+    assert mac.to_upper_colon() == "12:34:56:AB:CD:EF"
+    assert mac.to_bare_hex() == "123456abcdef"
+}
+
+test "upstream_parse_str_valid_formats" {
+    assert MacAddress.parse_str("0x123456ABCDEF")?.to_hexadecimal() == "0x123456abcdef"
+    assert MacAddress.parse_str("1234.56AB.CDEF")?.to_dot_string() == "1234.56ab.cdef"
+    assert MacAddress.parse_str("12:34:56:AB:CD:EF")?.to_hex_string() == "12:34:56:ab:cd:ef"
+    assert MacAddress.parse_str("12-34-56-AB-CD-EF")?.to_canonical() == "12-34-56-ab-cd-ef"
+    assert MacAddress.parse_str("123456ABCDEF")?.to_canonical() == "12-34-56-ab-cd-ef"
+}
+
+test "upstream_parse_str_compat_quirks_and_errors" {
+    // Exact parity with every case in `eui48-1.1.0/src/lib.rs` `test_parse_str` & `test_fmt_parse_errors`
+    assert MacAddress.parse_str_compat("0x123456ABCDEF")?.to_hexadecimal() == "0x123456abcdef"
+    assert MacAddress.parse_str_compat("1234.56AB.CDEF")?.to_dot_string() == "1234.56ab.cdef"
+    assert MacAddress.parse_str_compat("12:34:56:AB:CD:EF")?.to_hex_string() == "12:34:56:ab:cd:ef"
+    assert MacAddress.parse_str_compat("12-34-56-AB-CD-EF")?.to_canonical() == "12-34-56-ab-cd-ef"
+    assert MacAddress.parse_str_compat("0x1234567890A")?.to_canonical() == "12-34-56-78-90-0a"
+    assert MacAddress.parse_str_compat("123456ABCDEF")?.to_canonical() == "12-34-56-ab-cd-ef"
+    assert MacAddress.parse_str_compat("!0x00000000000")?.to_canonical() == "00-00-00-00-00-00"
+    assert MacAddress.parse_str_compat("0x00000000000!")?.to_canonical() == "00-00-00-00-00-00"
+
+    assert (try MacAddress.parse_str_compat("")) == .Err(.InvalidLength(0u64))
+    assert (try MacAddress.parse_str_compat("0")) == .Err(.InvalidLength(1u64))
+    assert (try MacAddress.parse_str_compat("1234567890ABCD"))
+        == .Err(.InvalidByteCount(7u64, [0x12u8, 0x34u8, 0x56u8, 0x78u8, 0x90u8, 0xABu8]))
+    assert (try MacAddress.parse_str_compat("1234567890ABCDEF"))
+        == .Err(.InvalidByteCount(8u64, [0x12u8, 0x34u8, 0x56u8, 0x78u8, 0x90u8, 0xABu8]))
+    assert (try MacAddress.parse_str_compat("01234567890ABCDEF"))
+        == .Err(.InvalidByteCount(9u64, [0x01u8, 0x23u8, 0x45u8, 0x67u8, 0x89u8, 0x0Au8]))
+    assert (try MacAddress.parse_str_compat("0x1234567890ABCDE"))
+        == .Err(.InvalidByteCount(8u64, [0x12u8, 0x34u8, 0x56u8, 0x78u8, 0x90u8, 0xABu8]))
+    assert (try MacAddress.parse_str_compat("0x00:01:02:03:"))
+        == .Err(.InvalidByteCount(4u64, [0u8, 1u8, 2u8, 3u8, 0u8, 0u8]))
+    assert (try MacAddress.parse_str_compat("0x00:01:02:03:04:"))
+        == .Err(.InvalidByteCount(5u64, [0u8, 1u8, 2u8, 3u8, 4u8, 0u8]))
+    assert (try MacAddress.parse_str_compat("::::::::::::::"))
+        == .Err(.InvalidByteCount(0u64, [0u8, 0u8, 0u8, 0u8, 0u8, 0u8]))
+    assert (try MacAddress.parse_str_compat(":::::::::::::::::"))
+        == .Err(.InvalidByteCount(0u64, [0u8, 0u8, 0u8, 0u8, 0u8, 0u8]))
+    assert (try MacAddress.parse_str_compat("0x0x0x0x0x0x0x"))
+        == .Err(.InvalidByteCount(4u64, [0u8, 0u8, 0u8, 0u8, 0u8, 0u8]))
+    assert (try MacAddress.parse_str_compat("123456ABCDEF1"))
+        == .Err(.InvalidByteCount(7u64, [0x12u8, 0x34u8, 0x56u8, 0xABu8, 0xCDu8, 0xEFu8]))
+    assert (try MacAddress.parse_str_compat("12##45#67#89#AB#C#D"))
+        == .Err(.InvalidLength(19u64))
+    // Uppercase `0X` is also rejected by `eui48 1.1.0` (`0` + 6 pairs = 7 bytes)
+    assert (try MacAddress.parse_str_compat("0X123456789abc"))
+        == .Err(.InvalidByteCount(7u64, [0x00u8, 0x12u8, 0x34u8, 0x56u8, 0x78u8, 0x9Au8]))
+}
+
+test "upstream_as_bytes_and_to_array" {
+    let bcast: MacAddress = MacAddress.broadcast()
+    let raw: [u8; 6] = bcast.as_bytes()
+    assert raw == [0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8]
+
+    let eui: [u8; 6] = [0x12u8, 0x34u8, 0x56u8, 0xABu8, 0xCDu8, 0xEFu8]
+    let mac: MacAddress = MacAddress.new(eui)
+    assert mac.to_array() == eui
+    assert MacAddress.new(mac.to_array()) == mac
+}
+
+test "upstream_compare_copy_and_format_enum" {
+    let m1: MacAddress = MacAddress.nil()
+    let m2: MacAddress = MacAddress.broadcast()
+    assert m1 == m1
+    assert m2 == m2
+    assert m1 != m2
+    assert m2 != m1
+    assert m1.cmp(m2) == Ordering.Less
+    assert m2.cmp(m1) == Ordering.Greater
+
+    let m3: MacAddress = MacAddress.parse_str("12:34:56:AB:CD:EF")?
+    let m4: MacAddress = m3
+    assert m3 == m4
+
+    assert MacAddressFormat.HexString == MacAddressFormat.HexString
+    assert MacAddressFormat.HexString != MacAddressFormat.Canonical
+    assert MacAddress.get_display_format() == .Canonical
+}
+
+test "upstream_error_and_show_formatting" {
+    assert ParseError.to_str(.InvalidLength(2u64)) == "invalid length: found 2 bytes"
+    assert ParseError.to_str(.InvalidCharacter(7u64)) == "invalid hexadecimal character at byte 7"
+    assert ParseError.to_str(.InvalidSeparator(5u64)) == "invalid or mismatched separator at byte 5"
+    assert ParseError.to_str(.InvalidByteCount(4u64, [0u8; 6])) == "invalid byte count: matched 4 bytes"
+    assert FormatError.to_str(FormatError.new(17u64, 10u64))
+        == "format buffer too small: needed 17 bytes, available 10"
+}
+
+// ---------------------------------------------------------------------------
+// 2. Strict Parser Coverage (Valid Formats, Mixed Separators, Bad Hex, Lengths)
+// ---------------------------------------------------------------------------
+
+test "strict_parse_all_five_formats_mixed_case" {
+    let want: MacAddress = MacAddress.new([0x0Au8, 0x1Bu8, 0x2Cu8, 0x3Du8, 0x4Eu8, 0x5Fu8])
+    assert parse_str("0a-1b-2c-3d-4e-5f")? == want
+    assert parse_str("0A-1B-2C-3D-4E-5F")? == want
+    assert parse_str("0a-1B-2c-3D-4e-5F")? == want
+    assert parse_str("0a:1b:2c:3d:4e:5f")? == want
+    assert parse_str("0A:1B:2C:3D:4E:5F")? == want
+    assert parse_str("0A:1b:2C:3d:4E:5f")? == want
+    assert parse_str("0a1b.2c3d.4e5f")? == want
+    assert parse_str("0A1B.2C3D.4E5F")? == want
+    assert parse_str("0a1B.2c3D.4e5F")? == want
+    assert parse_str("0a1b2c3d4e5f")? == want
+    assert parse_str("0A1B2C3D4E5F")? == want
+    assert parse_str("0a1B2c3D4e5F")? == want
+    assert parse_str("0x0a1b2c3d4e5f")? == want
+    assert parse_str("0x0A1B2C3D4E5F")? == want
+    assert parse_str("0x0a1B2c3D4e5F")? == want
+}
+
+test "strict_parse_bytes_range_embedded_buffer" {
+    let wire: str = "HDR[aa:bb:cc:dd:ee:ff][00-11-22-33-44-55][dead.beef.cafe][0x0123456789ab][fedcba987654]END"
+    assert parse_bytes_range(wire, 4u64, 21u64)? == MacAddress.new([0xAAu8, 0xBBu8, 0xCCu8, 0xDDu8, 0xEEu8, 0xFFu8])
+    assert parse_bytes_range(wire, 23u64, 40u64)? == MacAddress.new([0x00u8, 0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8])
+    assert parse_bytes_range(wire, 42u64, 56u64)? == MacAddress.new([0xDEu8, 0xADu8, 0xBEu8, 0xEFu8, 0xCAu8, 0xFEu8])
+    assert parse_bytes_range(wire, 58u64, 72u64)? == MacAddress.new([0x01u8, 0x23u8, 0x45u8, 0x67u8, 0x89u8, 0xABu8])
+    assert parse_bytes_range(wire, 74u64, 86u64)? == MacAddress.new([0xFEu8, 0xDCu8, 0xBAu8, 0x98u8, 0x76u8, 0x54u8])
+}
+
+test "strict_reject_mixed_separators_17" {
+    assert (try parse_str("12:34-56:78:9a:bc")) == .Err(.InvalidSeparator(5u64))
+    assert (try parse_str("12-34:56-78-9a-bc")) == .Err(.InvalidSeparator(5u64))
+    assert (try parse_str("12:34:56-78:9a:bc")) == .Err(.InvalidSeparator(8u64))
+    assert (try parse_str("12:34:56:78-9a:bc")) == .Err(.InvalidSeparator(11u64))
+    assert (try parse_str("12:34:56:78:9a-bc")) == .Err(.InvalidSeparator(14u64))
+    assert (try parse_str("12.34:56:78:9a:bc")) == .Err(.InvalidSeparator(2u64))
+    assert (try parse_str("12.34.56.78.9a.bc")) == .Err(.InvalidSeparator(2u64))
+    assert (try parse_str("12 34 56 78 9a bc")) == .Err(.InvalidSeparator(2u64))
+    assert (try parse_str("12_34_56_78_9a_bc")) == .Err(.InvalidSeparator(2u64))
+}
+
+test "strict_reject_invalid_separators_and_prefixes_14" {
+    assert (try parse_str("1234:5678:9abc")) == .Err(.InvalidSeparator(4u64))
+    assert (try parse_str("1234-5678-9abc")) == .Err(.InvalidSeparator(4u64))
+    assert (try parse_str("1234.5678:9abc")) == .Err(.InvalidSeparator(9u64))
+    assert (try parse_str("1234.5678-9abc")) == .Err(.InvalidSeparator(9u64))
+    assert (try parse_str("0X123456789abc")) == .Err(.InvalidCharacter(1u64))
+    assert (try parse_str("1x123456789abc")) == .Err(.InvalidSeparator(4u64))
+    assert (try parse_str("!0x00000000000")) == .Err(.InvalidSeparator(4u64))
+    assert (try parse_str("0x00000000000!")) == .Err(.InvalidCharacter(13u64))
+    assert (try parse_str("0x0x0x0x0x0x0x")) == .Err(.InvalidCharacter(3u64))
+    assert (try parse_str("::::::::::::::")) == .Err(.InvalidSeparator(4u64))
+}
+
+test "strict_reject_invalid_lengths" {
+    assert (try parse_str("")) == .Err(.InvalidLength(0u64))
+    assert (try parse_str("0")) == .Err(.InvalidLength(1u64))
+    assert (try parse_str("12:34:56")) == .Err(.InvalidLength(8u64))
+    assert (try parse_str("1234567890a")) == .Err(.InvalidLength(11u64))
+    assert (try parse_str("0x1234567890a")) == .Err(.InvalidLength(13u64))
+    assert (try parse_str("12:34:56:78:9a:")) == .Err(.InvalidLength(15u64))
+    assert (try parse_str("12:34:56:78:9a:b")) == .Err(.InvalidLength(16u64))
+    assert (try parse_str(" 12:34:56:78:9a:bc")) == .Err(.InvalidLength(18u64))
+    assert (try parse_str("12:34:56:78:9a:bc ")) == .Err(.InvalidLength(18u64))
+    assert (try parse_str("12:34:56:78:9a:bc:de")) == .Err(.InvalidLength(20u64))
+}
+
+test "strict_reject_non_hex_boundary_chars" {
+    // ASCII neighbors around '0'..'9', 'A'..'F', 'a'..'f' plus non-ASCII
+    assert (try parse_str("/2:34:56:78:9a:bc")) == .Err(.InvalidCharacter(0u64))
+    assert (try parse_str("1::34:56:78:9a:bc")) == .Err(.InvalidCharacter(1u64))
+    assert (try parse_str("12:@4:56:78:9a:bc")) == .Err(.InvalidCharacter(3u64))
+    assert (try parse_str("12:3G:56:78:9a:bc")) == .Err(.InvalidCharacter(4u64))
+    assert (try parse_str("12:34:`6:78:9a:bc")) == .Err(.InvalidCharacter(6u64))
+    assert (try parse_str("12:34:5g:78:9a:bc")) == .Err(.InvalidCharacter(7u64))
+    assert (try parse_str("12:34:56:78:9a:b~")) == .Err(.InvalidCharacter(16u64))
+    assert (try parse_str("1234.5678.9abg")) == .Err(.InvalidCharacter(13u64))
+    assert (try parse_str("1234.56G8.9abc")) == .Err(.InvalidCharacter(7u64))
+    assert (try parse_str("0x123456789abg")) == .Err(.InvalidCharacter(13u64))
+    assert (try parse_str("123456789abg")) == .Err(.InvalidCharacter(11u64))
+
+    // High-bit bytes (0xB0 = '0' | 0x80, 0xC1 = 'A' | 0x80) must be rejected by SWAR!
+    let hi_bare: [u8; 12] = [0xB0u8, 0x31u8, 0x32u8, 0x33u8, 0x34u8, 0x35u8, 0x36u8, 0x37u8, 0x38u8, 0x39u8, 0x61u8, 0x62u8]
+    assert (try parse_bytes(hi_bare)) == .Err(.InvalidCharacter(0u64))
+    let hi_colon: [u8; 17] = [
+        0x31u8, 0x32u8, 0x3Au8, 0x33u8, 0xC1u8, 0x3Au8, 0x35u8, 0x36u8, 0x3Au8,
+        0x37u8, 0x38u8, 0x3Au8, 0x39u8, 0x61u8, 0x3Au8, 0x62u8, 0x63u8,
+    ]
+    assert (try parse_bytes(hi_colon)) == .Err(.InvalidCharacter(4u64))
+}
+
+// ---------------------------------------------------------------------------
+// 3. Zero-Alloc `format_into` & Buffer Bounds Tests
+// ---------------------------------------------------------------------------
+
+test "format_into_all_seven_mac_formats" {
+    let mac: MacAddress = MacAddress.new([0x01u8, 0x23u8, 0x45u8, 0xABu8, 0xCDu8, 0xEFu8])
+    let buf: [u8; 32] = [0u8; 32]
+
+    let n1: u64 = mac.format_into(.Canonical, mut buf)?
+    assert n1 == MacAddressFormat.Canonical.encoded_len() && n1 == 17u64
+    assert std.bytes.eq(buf[0u64..n1], "01-23-45-ab-cd-ef")
+
+    let n2: u64 = mac.format_into(.HexString, mut buf)?
+    assert n2 == MacAddressFormat.HexString.encoded_len() && n2 == 17u64
+    assert std.bytes.eq(buf[0u64..n2], "01:23:45:ab:cd:ef")
+
+    let n3: u64 = mac.format_into(.UpperCanonical, mut buf)?
+    assert n3 == MacAddressFormat.UpperCanonical.encoded_len() && n3 == 17u64
+    assert std.bytes.eq(buf[0u64..n3], "01-23-45-AB-CD-EF")
+
+    let n4: u64 = mac.format_into(.UpperColon, mut buf)?
+    assert n4 == MacAddressFormat.UpperColon.encoded_len() && n4 == 17u64
+    assert std.bytes.eq(buf[0u64..n4], "01:23:45:AB:CD:EF")
+
+    let n5: u64 = mac.format_into(.DotNotation, mut buf)?
+    assert n5 == MacAddressFormat.DotNotation.encoded_len() && n5 == 14u64
+    assert std.bytes.eq(buf[0u64..n5], "0123.45ab.cdef")
+
+    let n6: u64 = mac.format_into(.BareHex, mut buf)?
+    assert n6 == MacAddressFormat.BareHex.encoded_len() && n6 == 12u64
+    assert std.bytes.eq(buf[0u64..n6], "012345abcdef")
+
+    let n7: u64 = mac.format_into(.Hexadecimal, mut buf)?
+    assert n7 == MacAddressFormat.Hexadecimal.encoded_len() && n7 == 14u64
+    assert std.bytes.eq(buf[0u64..n7], "0x012345abcdef")
+
+    let n8: u64 = mac.format_interface_id_into(mut buf)?
+    assert n8 == 19u64
+    assert std.bytes.eq(buf[0u64..n8], "0323:45ff:feab:cdef")
+
+    let n9: u64 = mac.format_link_local_into(mut buf)?
+    assert n9 == 25u64
+    assert std.bytes.eq(buf[0u64..n9], "fe80::0323:45ff:feab:cdef")
+}
+
+test "format_into_buffer_too_small_errors" {
+    let mac: MacAddress = MacAddress.new([0x12u8, 0x34u8, 0x56u8, 0x78u8, 0x9Au8, 0xBCu8])
+    let b16: [u8; 16] = [0u8; 16]
+    let b13: [u8; 13] = [0u8; 13]
+    let b11: [u8; 11] = [0u8; 11]
+    let b24: [u8; 24] = [0u8; 24]
+
+    assert (try mac.format_into(.Canonical, mut b16)) == .Err(FormatError.new(17u64, 16u64))
+    assert (try mac.format_into(.HexString, mut b16)) == .Err(FormatError.new(17u64, 16u64))
+    assert (try mac.format_into(.UpperCanonical, mut b16)) == .Err(FormatError.new(17u64, 16u64))
+    assert (try mac.format_into(.UpperColon, mut b16)) == .Err(FormatError.new(17u64, 16u64))
+    assert (try mac.format_into(.DotNotation, mut b13)) == .Err(FormatError.new(14u64, 13u64))
+    assert (try mac.format_into(.Hexadecimal, mut b13)) == .Err(FormatError.new(14u64, 13u64))
+    assert (try mac.format_into(.BareHex, mut b11)) == .Err(FormatError.new(12u64, 11u64))
+    assert (try mac.format_link_local_into(mut b24)) == .Err(FormatError.new(25u64, 24u64))
+
+    let eui: Eui64 = mac.to_eui64()
+    let b22: [u8; 22] = [0u8; 22]
+    let b18: [u8; 18] = [0u8; 18]
+    let b17: [u8; 17] = [0u8; 17]
+    let b15: [u8; 15] = [0u8; 15]
+    assert (try eui.format_into(.Canonical, mut b22)) == .Err(FormatError.new(23u64, 22u64))
+    assert (try eui.format_into(.InterfaceId, mut b18)) == .Err(FormatError.new(19u64, 18u64))
+    assert (try eui.format_into(.Hexadecimal, mut b17)) == .Err(FormatError.new(18u64, 17u64))
+    assert (try eui.format_into(.BareHex, mut b15)) == .Err(FormatError.new(16u64, 15u64))
+    assert (try eui.format_link_local_into(mut b24)) == .Err(FormatError.new(25u64, 24u64))
+}
+
+test "hex_pair_lut_exhaustive_all_256_bytes" {
+    let digits_lo: [u8; 16] = b"0123456789abcdef"
+    let digits_up: [u8; 16] = b"0123456789ABCDEF"
+    let i: u64 = 0u64
+    while i < 256u64 {
+        let b: u8 = i.to_u8()
+        let hi: u64 = (b >> 4u8).to_u64()
+        let lo: u64 = (b & 0x0Fu8).to_u64()
+        let plo: u64 = pair_lo(b)
+        assert (plo & 0xFFu64).to_u8() == digits_lo[hi]
+        assert ((plo >> 8u64) & 0xFFu64).to_u8() == digits_lo[lo]
+        let pup: u64 = pair_up(b)
+        assert (pup & 0xFFu64).to_u8() == digits_up[hi]
+        assert ((pup >> 8u64) & 0xFFu64).to_u8() == digits_up[lo]
+        i += 1u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Extended Predicates, OUI/NIC, u64 & Ordering/Hashing
+// ---------------------------------------------------------------------------
+
+test "mac_predicates_interface_and_ip_multicast" {
+    assert !MacAddress.nil().is_interface()
+    assert !MacAddress.broadcast().is_interface()
+    assert !parse_str("01:00:5e:00:00:01")?.is_interface()
+    assert parse_str("00:0c:29:68:22:3c")?.is_interface()
+    assert parse_str("02:42:ac:11:00:02")?.is_interface()
+
+    // RFC 1112 IPv4 multicast range: 01:00:5e:00:00:00 ..= 01:00:5e:7f:ff:ff
+    assert parse_str("01:00:5e:00:00:00")?.is_ipv4_multicast()
+    assert parse_str("01:00:5e:00:00:fb")?.is_ipv4_multicast()
+    assert parse_str("01:00:5e:7f:ff:ff")?.is_ipv4_multicast()
+    assert !parse_str("01:00:5e:80:00:00")?.is_ipv4_multicast()
+    assert !parse_str("01:00:5f:00:00:01")?.is_ipv4_multicast()
+    assert !parse_str("00:00:5e:00:00:01")?.is_ipv4_multicast()
+
+    // RFC 2464 IPv6 multicast range: 33:33:xx:xx:xx:xx
+    assert parse_str("33:33:00:00:00:01")?.is_ipv6_multicast()
+    assert parse_str("33:33:ff:12:34:56")?.is_ipv6_multicast()
+    assert parse_str("33:33:ff:ff:ff:ff")?.is_ipv6_multicast()
+    assert !parse_str("33:32:00:00:00:01")?.is_ipv6_multicast()
+    assert !parse_str("32:33:00:00:00:01")?.is_ipv6_multicast()
+}
+
+test "mac_oui_nic_u64_and_ul_bit_helpers" {
+    let mac: MacAddress = parse_str("00:1a:2b:3c:4d:5e")?
+    assert mac.oui() == [0x00u8, 0x1Au8, 0x2Bu8]
+    assert mac.nic() == [0x3Cu8, 0x4Du8, 0x5Eu8]
+    assert MacAddress.from_oui_nic(mac.oui(), mac.nic()) == mac
+
+    let n: u64 = mac.to_u64()
+    assert n == 0x0000_001A_2B3C_4D5Eu64
+    assert MacAddress.from_u64(n) == mac
+    assert MacAddress.from_u64_checked(n) == .Some(mac)
+    assert MacAddress.from_u64_checked(MAX_EUI48_U64) == .Some(MacAddress.broadcast())
+    assert MacAddress.from_u64_checked(MAX_EUI48_U64 + 1u64) == .None
+
+    let loc: MacAddress = mac.with_local()
+    assert loc.is_local() && !loc.is_universal()
+    assert loc.bytes[0u64] == 0x02u8
+    assert loc.with_universal() == mac
+}
+
+test "mac_ordering_and_map_hashing" {
+    let a: MacAddress = parse_str("00:00:00:00:00:01")?
+    let b: MacAddress = parse_str("00:00:00:00:01:00")?
+    let c: MacAddress = parse_str("aa:bb:cc:dd:ee:ff")?
+    assert a.cmp(b) == Ordering.Less
+    assert b.cmp(c) == Ordering.Less
+    assert c.cmp(a) == Ordering.Greater
+
+    let m: Map<MacAddress, u64> = Map.new()
+    m.insert(a, 10u64)
+    m.insert(b, 20u64)
+    m.insert(c, 30u64)
+    assert m.get(a)? == 10u64
+    assert m.get(b)? == 20u64
+    assert m.get(c)? == 30u64
+    assert m.len() == 3u64
+}
+
+// ---------------------------------------------------------------------------
+// 5. EUI-64 & IPv6 SLAAC (RFC 4291) Tests
+// ---------------------------------------------------------------------------
+
+test "eui64_constructors_predicates_and_u64" {
+    let nil: Eui64 = Eui64.nil()
+    let bcast: Eui64 = Eui64.broadcast()
+    assert nil == Eui64.default()
+    assert nil.is_nil() && !bcast.is_nil()
+    assert bcast.is_broadcast() && !nil.is_broadcast()
+    assert nil.is_unicast() && !nil.is_multicast()
+    assert nil.is_universal() && !nil.is_local()
+    assert bcast.is_multicast() && bcast.is_local()
+
+    let e: Eui64 = Eui64.from_bytes([0x02u8, 0x1Au8, 0x2Bu8, 0xFFu8, 0xFEu8, 0x3Cu8, 0x4Du8, 0x5Eu8])?
+    assert e.to_u64() == 0x021A_2BFF_FE3C_4D5Eu64
+    assert Eui64.from_u64(e.to_u64()) == e
+    assert e.oui() == [0x02u8, 0x1Au8, 0x2Bu8]
+    assert e.is_unicast() && e.is_local() && e.is_eui48_mapped()
+    assert (try Eui64.from_bytes([0u8; 6])) == .Err(.InvalidLength(6u64))
+}
+
+test "eui64_parse_all_formats" {
+    let want: Eui64 = Eui64.new([0x12u8, 0x34u8, 0x56u8, 0xFFu8, 0xFEu8, 0xABu8, 0xCDu8, 0xEFu8])
+    assert Eui64.parse_str("12-34-56-ff-fe-ab-cd-ef")? == want
+    assert Eui64.parse_str("12-34-56-FF-FE-AB-CD-EF")? == want
+    assert Eui64.parse_str("12:34:56:ff:fe:ab:cd:ef")? == want
+    assert Eui64.parse_str("12:34:56:FF:FE:AB:CD:EF")? == want
+    assert Eui64.parse_str("1234:56ff:feab:cdef")? == want
+    assert Eui64.parse_str("1234:56FF:FEAB:CDEF")? == want
+    assert Eui64.parse_str("1234.56ff.feab.cdef")? == want
+    assert Eui64.parse_str("1234-56ff-feab-cdef")? == want
+    assert Eui64.parse_str("123456fffeabcdef")? == want
+    assert Eui64.parse_str("123456FFFEABCDEF")? == want
+    assert Eui64.parse_str("0x123456fffeabcdef")? == want
+    assert Eui64.parse_str("0x123456FFFEABCDEF")? == want
+}
+
+test "eui64_parse_reject_invalid" {
+    assert (try Eui64.parse_str("")) == .Err(.InvalidLength(0u64))
+    assert (try Eui64.parse_str("12:34:56:78:9a:bc")) == .Err(.InvalidLength(17u64))
+    assert (try Eui64.parse_str("12-34-56-ff:fe-ab-cd-ef")) == .Err(.InvalidSeparator(11u64))
+    assert (try Eui64.parse_str("12:34:56:ff:fe:ab:cd-ef")) == .Err(.InvalidSeparator(20u64))
+    assert (try Eui64.parse_str("12.34.56.ff.fe.ab.cd.ef")) == .Err(.InvalidSeparator(2u64))
+    assert (try Eui64.parse_str("1234:56ff.feab:cdef")) == .Err(.InvalidSeparator(9u64))
+    assert (try Eui64.parse_str("1234.56ff.feab-cdef")) == .Err(.InvalidSeparator(14u64))
+    assert (try Eui64.parse_str("1234_56ff_feab_cdef")) == .Err(.InvalidSeparator(4u64))
+    assert (try Eui64.parse_str("12-34-56-ff-fe-ab-cd-eg")) == .Err(.InvalidCharacter(22u64))
+    assert (try Eui64.parse_str("1234:56ff:feab:cdeg")) == .Err(.InvalidCharacter(18u64))
+    assert (try Eui64.parse_str("123456fffeabcdeg")) == .Err(.InvalidCharacter(15u64))
+    assert (try Eui64.parse_str("0X123456fffeabcdef")) == .Err(.InvalidCharacter(1u64))
+    assert (try Eui64.parse_str("0x123456fffeabcdeg")) == .Err(.InvalidCharacter(17u64))
+}
+
+test "eui64_format_all_eight_formats_and_link_local" {
+    let e: Eui64 = Eui64.new([0x10u8, 0x34u8, 0x56u8, 0xFFu8, 0xFEu8, 0xABu8, 0xCDu8, 0xEFu8])
+    assert e.to_canonical() == "10-34-56-ff-fe-ab-cd-ef"
+    assert e.to_hex_string() == "10:34:56:ff:fe:ab:cd:ef"
+    assert e.to_colon() == "10:34:56:ff:fe:ab:cd:ef"
+    assert e.to_upper_canonical() == "10-34-56-FF-FE-AB-CD-EF"
+    assert e.to_upper_colon() == "10:34:56:FF:FE:AB:CD:EF"
+    assert e.to_interface_id() == "1034:56ff:feab:cdef"
+    assert e.to_dot_string() == "1034.56ff.feab.cdef"
+    assert e.to_bare_hex() == "103456fffeabcdef"
+    assert e.to_hexadecimal() == "0x103456fffeabcdef"
+    assert e.to_link_local() == "fe80::1034:56ff:feab:cdef"
+    assert e.to_str() == "10-34-56-ff-fe-ab-cd-ef"
+    assert e.to_string(.InterfaceId) == "1034:56ff:feab:cdef"
+
+    assert Eui64Format.Canonical.encoded_len() == 23u64
+    assert Eui64Format.HexString.encoded_len() == 23u64
+    assert Eui64Format.UpperCanonical.encoded_len() == 23u64
+    assert Eui64Format.UpperColon.encoded_len() == 23u64
+    assert Eui64Format.InterfaceId.encoded_len() == 19u64
+    assert Eui64Format.DotNotation.encoded_len() == 19u64
+    assert Eui64Format.BareHex.encoded_len() == 16u64
+    assert Eui64Format.Hexadecimal.encoded_len() == 18u64
+}
+
+test "rfc4291_slaac_modified_eui64_and_ipv6_link_local_vectors" {
+    // Classic VMware universal MAC: 00:0c:29:68:22:3c -> 020c:29ff:fe68:223c
+    let vmware: MacAddress = parse_str("00:0c:29:68:22:3c")?
+    let raw_eui64: Eui64 = vmware.to_eui64()
+    assert raw_eui64.to_canonical() == "00-0c-29-ff-fe-68-22-3c"
+    assert raw_eui64.to_mac() == .Some(vmware)
+
+    let mod_eui64: Eui64 = vmware.to_modified_eui64()
+    assert mod_eui64.to_interface_id() == "020c:29ff:fe68:223c"
+    assert mod_eui64.from_modified_to_mac() == .Some(vmware)
+    assert vmware.to_link_local() == "fe80::020c:29ff:fe68:223c"
+
+    let ll: [u8; 16] = vmware.to_ipv6_link_local()
+    assert ll == [
+        0xFEu8, 0x80u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x02u8, 0x0Cu8, 0x29u8, 0xFFu8, 0xFEu8, 0x68u8, 0x22u8, 0x3Cu8,
+    ]
+    assert mod_eui64.to_ipv6_link_local() == ll
+
+    // Local MAC flips U/L bit back to 0: 02:00:00:00:00:01 -> 0000:00ff:fe00:0001
+    let loc: MacAddress = parse_str("02:00:00:00:00:01")?
+    assert loc.to_modified_eui64().to_interface_id() == "0000:00ff:fe00:0001"
+    assert loc.to_link_local() == "fe80::0000:00ff:fe00:0001"
+
+    // Non-EUI-48-mapped EUI-64 returns .None on reverse conversion
+    let native64: Eui64 = Eui64.parse_str("00-11-22-33-44-55-66-77")?
+    assert !native64.is_eui48_mapped()
+    assert native64.to_mac() == .None
+    assert native64.from_modified_to_mac() == .None
+}
+
+test "swar_exhaustive_all_256_bytes_every_lane" {
+    // Verify swar_is_hex8 / swar_is_hex4 and nibble decoding agree with HEX_LUT
+    // for EVERY byte 0x00..=0xFF placed in EVERY lane (proving zero cross-lane carry).
+    let b_int: u64 = 0u64
+    while b_int < 256u64 {
+        let lut: u8 = HEX_LUT[b_int]
+        let expected_ok: bool = lut != 0xFFu8
+
+        // Test all 8 lanes of u64
+        let lane: u64 = 0u64
+        while lane < 8u64 {
+            let base: u64 = 0x3030_3030_3030_3030u64
+            let shift: u64 = lane * 8u64
+            let w: u64 = (base & ~(0xFFu64 << shift)) | (b_int << shift)
+            assert swar_is_hex8(w) == expected_ok
+            if expected_ok {
+                let nibs: u64 = swar_hex8_nibbles(w)
+                assert ((nibs >> shift) & 0xFFu64).to_u8() == lut
+            }
+            lane += 1u64
+        }
+
+        // Test all 4 lanes of u32
+        let lane4: u64 = 0u64
+        while lane4 < 4u64 {
+            let base4: u32 = 0x3030_3030u32
+            let shift4: u32 = (lane4 * 8u64).to_u32()
+            let w4: u32 = (base4 & ~(0xFFu32 << shift4)) | (b_int.to_u32() << shift4)
+            assert swar_is_hex4(w4) == expected_ok
+            if expected_ok {
+                let nibs4: u32 = swar_hex4_nibbles(w4)
+                assert ((nibs4 >> shift4) & 0xFFu32).to_u8() == lut
+            }
+            lane4 += 1u64
+        }
+
+        b_int += 1u64
+    }
+}
+
+test "strict_reject_non_hex_every_position_all_formats" {
+    // 17-byte colon & hyphen: corrupt each of the 12 hex positions
+    let hex_pos_17: [u64; 12] = [0u64, 1u64, 3u64, 4u64, 6u64, 7u64, 9u64, 10u64, 12u64, 13u64, 15u64, 16u64]
+    let i: u64 = 0u64
+    while i < 12u64 {
+        let p: u64 = hex_pos_17[i]
+        let cbuf: [u8; 17] = [
+            0x31u8, 0x32u8, 0x3Au8, 0x33u8, 0x34u8, 0x3Au8, 0x35u8, 0x36u8, 0x3Au8,
+            0x37u8, 0x38u8, 0x3Au8, 0x39u8, 0x61u8, 0x3Au8, 0x62u8, 0x63u8,
+        ]
+        cbuf[p] = 0x5Au8 // 'Z'
+        assert (try parse_bytes(cbuf)) == .Err(.InvalidCharacter(p))
+        i += 1u64
+    }
+
+    // 14-byte Cisco dot: corrupt each of the 12 hex positions
+    let hex_pos_dot: [u64; 12] = [0u64, 1u64, 2u64, 3u64, 5u64, 6u64, 7u64, 8u64, 10u64, 11u64, 12u64, 13u64]
+    i = 0u64
+    while i < 12u64 {
+        let p: u64 = hex_pos_dot[i]
+        let dbuf: [u8; 14] = [
+            0x31u8, 0x32u8, 0x33u8, 0x34u8, 0x2Eu8,
+            0x35u8, 0x36u8, 0x37u8, 0x38u8, 0x2Eu8,
+            0x39u8, 0x61u8, 0x62u8, 0x63u8,
+        ]
+        dbuf[p] = 0x67u8 // 'g'
+        assert (try parse_bytes(dbuf)) == .Err(.InvalidCharacter(p))
+        i += 1u64
+    }
+
+    // 14-byte 0x hex: corrupt each hex digit at offsets 2..14
+    i = 2u64
+    while i < 14u64 {
+        let xbuf: [u8; 14] = [
+            0x30u8, 0x78u8, 0x31u8, 0x32u8, 0x33u8, 0x34u8, 0x35u8, 0x36u8,
+            0x37u8, 0x38u8, 0x39u8, 0x61u8, 0x62u8, 0x63u8,
+        ]
+        xbuf[i] = 0x7Au8 // 'z'
+        assert (try parse_bytes(xbuf)) == .Err(.InvalidCharacter(i))
+        i += 1u64
+    }
+
+    // 12-byte bare hex: corrupt each hex digit at offsets 0..12
+    i = 0u64
+    while i < 12u64 {
+        let bbuf: [u8; 12] = [
+            0x31u8, 0x32u8, 0x33u8, 0x34u8, 0x35u8, 0x36u8,
+            0x37u8, 0x38u8, 0x39u8, 0x61u8, 0x62u8, 0x63u8,
+        ]
+        bbuf[i] = 0x21u8 // '!'
+        assert (try parse_bytes(bbuf)) == .Err(.InvalidCharacter(i))
+        i += 1u64
+    }
+}
+
+test "eui64_parse_bytes_range_embedded_buffer" {
+    let want: Eui64 = Eui64.new([0x02u8, 0x1Au8, 0x2Bu8, 0xFFu8, 0xFEu8, 0x3Cu8, 0x4Du8, 0x5Eu8])
+    let wire: str = "A[02-1a-2b-ff-fe-3c-4d-5e][021a:2bff:fe3c:4d5e][0x021a2bfffe3c4d5e][021a2bfffe3c4d5e]Z"
+    assert Eui64.parse_bytes_range(wire, 2u64, 25u64)? == want
+    assert Eui64.parse_bytes_range(wire, 27u64, 46u64)? == want
+    assert Eui64.parse_bytes_range(wire, 48u64, 66u64)? == want
+    assert Eui64.parse_bytes_range(wire, 68u64, 84u64)? == want
+}
+
+test "eui64_ordering_and_map_hashing" {
+    let a: Eui64 = Eui64.parse_str("00-00-00-00-00-00-00-01")?
+    let b: Eui64 = Eui64.parse_str("00-00-00-00-00-00-01-00")?
+    let c: Eui64 = Eui64.parse_str("ff-ff-ff-ff-ff-ff-ff-fe")?
+    assert a.cmp(b) == Ordering.Less
+    assert b.cmp(c) == Ordering.Less
+    assert c.cmp(a) == Ordering.Greater
+
+    let m: Map<Eui64, u64> = Map.new()
+    m.insert(a, 100u64)
+    m.insert(b, 200u64)
+    m.insert(c, 300u64)
+    assert m.get(a)? == 100u64
+    assert m.get(b)? == 200u64
+    assert m.get(c)? == 300u64
+    assert m.len() == 3u64
+}
+
+test "mac_compat_parser_boundaries_and_single_nibble_octets" {
+    assert (try parse_str_compat("0:1:2:3:4:")) == .Err(.InvalidLength(10u64))
+    assert parse_str_compat("0:1:2:3:4:5")?.to_canonical() == "00-01-02-03-04-05"
+    assert parse_str_compat("a-b-c-d-e-f")?.to_canonical() == "0a-0b-0c-0d-0e-0f"
+    assert parse_str_compat("12:34-56.78:9a-bc")?.to_canonical() == "12-34-56-78-9a-bc"
+    assert (try parse_str_compat("12:34:56:78:9a:bc:")) == .Err(.InvalidLength(18u64))
+    assert (try parse_str_compat("12:34:56:78:9a:gg"))
+        == .Err(.InvalidByteCount(5u64, [0x12u8, 0x34u8, 0x56u8, 0x78u8, 0x9Au8, 0x00u8]))
+}

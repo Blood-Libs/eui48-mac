@@ -1,0 +1,467 @@
+/// High-throughput zero-allocation formatters and ergonomic string helpers for
+/// [[MacAddress]] and [[Eui64]].
+///
+/// Uses 512-byte packed ASCII hex-pair LUTs (`HEX_PAIRS_LO`, `HEX_PAIRS_UP`)
+/// loaded via `std.bytes.load_u16_le` and written via `u64` / `u32` / `u16`
+/// unaligned slice stores (`std.bytes.store_u64_le_slice`, etc.) so formatting
+/// a 17-byte canonical or colon MAC performs just 3 stores with zero heap
+/// allocations and zero per-byte bounds checks.
+namespace eui48_mac
+
+// ---------------------------------------------------------------------------
+// 512-Byte Packed Hex-Pair Tables (byte b -> 2 ASCII hex chars at [2*b..2*b+2])
+// ---------------------------------------------------------------------------
+
+priv const HEX_PAIRS_LO: [u8; 512] = b"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+
+priv const HEX_PAIRS_UP: [u8; 512] = b"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F202122232425262728292A2B2C2D2E2F303132333435363738393A3B3C3D3E3F404142434445464748494A4B4C4D4E4F505152535455565758595A5B5C5D5E5F606162636465666768696A6B6C6D6E6F707172737475767778797A7B7C7D7E7F808182838485868788898A8B8C8D8E8F909192939495969798999A9B9C9D9E9FA0A1A2A3A4A5A6A7A8A9AAABACADAEAFB0B1B2B3B4B5B6B7B8B9BABBBCBDBEBFC0C1C2C3C4C5C6C7C8C9CACBCCCDCECFD0D1D2D3D4D5D6D7D8D9DADBDCDDDEDFE0E1E2E3E4E5E6E7E8E9EAEBECEDEEEFF0F1F2F3F4F5F6F7F8F9FAFBFCFDFEFF"
+
+/// Encode octet `b` into a little-endian 16-bit pair `(lo_ascii << 8) | hi_ascii`
+/// (lowercase) via a single 16-bit LUT load.
+@inline(always)
+priv fn pair_lo(b: u8) -> u64 {
+    std.bytes.load_u16_le(HEX_PAIRS_LO, b.to_u64() << 1u64).to_u64()
+}
+
+/// Encode octet `b` into a little-endian 16-bit pair `(lo_ascii << 8) | hi_ascii`
+/// (uppercase) via a single 16-bit LUT load.
+@inline(always)
+priv fn pair_up(b: u8) -> u64 {
+    std.bytes.load_u16_le(HEX_PAIRS_UP, b.to_u64() << 1u64).to_u64()
+}
+
+// ---------------------------------------------------------------------------
+// Zero-Alloc MacAddress Formatters
+// ---------------------------------------------------------------------------
+
+/// Format a 17-byte separated MAC (`xx<sep>xx<sep>xx<sep>xx<sep>xx<sep>xx`)
+/// into `out[0..17]` using 2 `u64` stores + 1 separator byte store.
+@inline(always)
+priv fn write_mac_sep17(m: MacAddress, sep: u8, upper: bool, mut out: [u8]) -> u64 fails { FormatError } {
+    if out.len() < 17u64 {
+        fail FormatError.new(17u64, out.len())
+    }
+    let p0: u64 = if upper { pair_up(m.bytes[0u64]) } else { pair_lo(m.bytes[0u64]) }
+    let p1: u64 = if upper { pair_up(m.bytes[1u64]) } else { pair_lo(m.bytes[1u64]) }
+    let p2: u64 = if upper { pair_up(m.bytes[2u64]) } else { pair_lo(m.bytes[2u64]) }
+    let p3: u64 = if upper { pair_up(m.bytes[3u64]) } else { pair_lo(m.bytes[3u64]) }
+    let p4: u64 = if upper { pair_up(m.bytes[4u64]) } else { pair_lo(m.bytes[4u64]) }
+    let p5: u64 = if upper { pair_up(m.bytes[5u64]) } else { pair_lo(m.bytes[5u64]) }
+
+    let s: u64 = sep.to_u64()
+    let w0: u64 = p0 | (s << 16u64) | (p1 << 24u64) | (s << 40u64) | (p2 << 48u64)
+    let w1: u64 = p3 | (s << 16u64) | (p4 << 24u64) | (s << 40u64) | (p5 << 48u64)
+    std.bytes.store_u64_le_slice(mut out, 0u64, w0)
+    out[8u64] = sep
+    std.bytes.store_u64_le_slice(mut out, 9u64, w1)
+    17u64
+}
+
+/// Format a [[MacAddress]] into `out` with zero heap allocations, returning the
+/// exact number of ASCII bytes written (`12`, `14`, or `17`).
+@inline(always)
+pub fn format_into(m: MacAddress, fmt: MacAddressFormat, mut out: [u8]) -> u64 fails { FormatError } {
+    match fmt {
+        .Canonical => write_mac_sep17(m, 0x2Du8, false, mut out)?,
+        .HexString => write_mac_sep17(m, 0x3Au8, false, mut out)?,
+        .UpperCanonical => write_mac_sep17(m, 0x2Du8, true, mut out)?,
+        .UpperColon => write_mac_sep17(m, 0x3Au8, true, mut out)?,
+        .DotNotation => {
+            if out.len() < 14u64 {
+                fail FormatError.new(14u64, out.len())
+            }
+            let p0: u64 = pair_lo(m.bytes[0u64])
+            let p1: u64 = pair_lo(m.bytes[1u64])
+            let p2: u64 = pair_lo(m.bytes[2u64])
+            let p3: u64 = pair_lo(m.bytes[3u64])
+            let p4: u64 = pair_lo(m.bytes[4u64])
+            let p5: u64 = pair_lo(m.bytes[5u64])
+            std.bytes.store_u32_le_slice(mut out, 0u64, (p0 | (p1 << 16u64)).to_u32())
+            out[4u64] = 0x2Eu8
+            std.bytes.store_u32_le_slice(mut out, 5u64, (p2 | (p3 << 16u64)).to_u32())
+            out[9u64] = 0x2Eu8
+            std.bytes.store_u32_le_slice(mut out, 10u64, (p4 | (p5 << 16u64)).to_u32())
+            14u64
+        },
+        .BareHex => {
+            if out.len() < 12u64 {
+                fail FormatError.new(12u64, out.len())
+            }
+            let p0: u64 = pair_lo(m.bytes[0u64])
+            let p1: u64 = pair_lo(m.bytes[1u64])
+            let p2: u64 = pair_lo(m.bytes[2u64])
+            let p3: u64 = pair_lo(m.bytes[3u64])
+            let p4: u64 = pair_lo(m.bytes[4u64])
+            let p5: u64 = pair_lo(m.bytes[5u64])
+            std.bytes.store_u64_le_slice(
+                mut out,
+                0u64,
+                p0 | (p1 << 16u64) | (p2 << 32u64) | (p3 << 48u64),
+            )
+            std.bytes.store_u32_le_slice(mut out, 8u64, (p4 | (p5 << 16u64)).to_u32())
+            12u64
+        },
+        .Hexadecimal => {
+            if out.len() < 14u64 {
+                fail FormatError.new(14u64, out.len())
+            }
+            let p0: u64 = pair_lo(m.bytes[0u64])
+            let p1: u64 = pair_lo(m.bytes[1u64])
+            let p2: u64 = pair_lo(m.bytes[2u64])
+            let p3: u64 = pair_lo(m.bytes[3u64])
+            let p4: u64 = pair_lo(m.bytes[4u64])
+            let p5: u64 = pair_lo(m.bytes[5u64])
+            std.bytes.store_u64_le_slice(
+                mut out,
+                0u64,
+                0x7830u64 | (p0 << 16u64) | (p1 << 32u64) | (p2 << 48u64),
+            )
+            std.bytes.store_u32_le_slice(mut out, 8u64, (p3 | (p4 << 16u64)).to_u32())
+            std.bytes.store_u16_le_slice(mut out, 12u64, p5.to_u16())
+            14u64
+        },
+    }
+}
+
+/// Companion method: format a [[MacAddress]] into `out` with zero heap allocations.
+@inline(always)
+pub fn MacAddress.format_into(m: MacAddress, fmt: MacAddressFormat, mut out: [u8]) -> u64 fails { FormatError } {
+    format_into(m, fmt, mut out)?
+}
+
+/// Format the RFC 4291 Modified EUI-64 interface ID (`xxxx:xxff:fexx:xxxx`,
+/// `19` bytes) into `out` with zero heap allocations.
+@inline(always)
+pub fn MacAddress.format_interface_id_into(m: MacAddress, mut out: [u8]) -> u64 fails { FormatError } {
+    format_eui64_into(m.to_modified_eui64(), .InterfaceId, mut out)?
+}
+
+/// Format the RFC 4291 IPv6 link-local string (`fe80::xxxx:xxff:fexx:xxxx`,
+/// `25` bytes) into `out` with zero heap allocations.
+@inline(always)
+pub fn MacAddress.format_link_local_into(m: MacAddress, mut out: [u8]) -> u64 fails { FormatError } {
+    m.to_modified_eui64().format_link_local_into(mut out)?
+}
+
+// ---------------------------------------------------------------------------
+// Ergonomic Owned String Helpers (MacAddress)
+// ---------------------------------------------------------------------------
+
+priv fn mac_bytes_to_str(m: MacAddress, fmt: MacAddressFormat) -> str {
+    let buf: [u8; 20] = [0u8; 20]
+    let n: u64 = format_into(m, fmt, mut buf) catch {
+        FormatError { .. } => 0u64,
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n)
+    out.push_bytes(buf[0u64..n])
+    out.into_str_lossy()
+}
+
+/// Format as IEEE canonical lowercase hyphen string (`"12-34-56-ab-cd-ef"`).
+@inline(always)
+pub fn MacAddress.to_canonical(m: MacAddress) -> str {
+    mac_bytes_to_str(m, .Canonical)
+}
+
+/// Format as colon-separated lowercase hex string (`"12:34:56:ab:cd:ef"`),
+/// matching `eui48 1.1.0` `MacAddress::to_hex_string`.
+@inline(always)
+pub fn MacAddress.to_hex_string(m: MacAddress) -> str {
+    mac_bytes_to_str(m, .HexString)
+}
+
+/// Format as colon-separated lowercase hex string (`"12:34:56:ab:cd:ef"`).
+@inline(always)
+pub fn MacAddress.to_colon(m: MacAddress) -> str {
+    mac_bytes_to_str(m, .HexString)
+}
+
+/// Format as uppercase hyphen string (`"12-34-56-AB-CD-EF"`).
+@inline(always)
+pub fn MacAddress.to_upper_canonical(m: MacAddress) -> str {
+    mac_bytes_to_str(m, .UpperCanonical)
+}
+
+/// Format as uppercase colon string (`"12:34:56:AB:CD:EF"`).
+@inline(always)
+pub fn MacAddress.to_upper_colon(m: MacAddress) -> str {
+    mac_bytes_to_str(m, .UpperColon)
+}
+
+/// Format as Cisco dot notation (`"1234.56ab.cdef"`).
+@inline(always)
+pub fn MacAddress.to_dot_string(m: MacAddress) -> str {
+    mac_bytes_to_str(m, .DotNotation)
+}
+
+/// Format as bare 12-character lowercase hex (`"123456abcdef"`).
+@inline(always)
+pub fn MacAddress.to_bare_hex(m: MacAddress) -> str {
+    mac_bytes_to_str(m, .BareHex)
+}
+
+/// Format as `0x`-prefixed lowercase hexadecimal (`"0x123456abcdef"`),
+/// matching `eui48 1.1.0` `MacAddress::to_hexadecimal`.
+@inline(always)
+pub fn MacAddress.to_hexadecimal(m: MacAddress) -> str {
+    mac_bytes_to_str(m, .Hexadecimal)
+}
+
+/// Format in the explicitly chosen [[MacAddressFormat]] (parity with `eui48::MacAddress::to_string`).
+@inline(always)
+pub fn MacAddress.to_string(m: MacAddress, fmt: MacAddressFormat) -> str {
+    mac_bytes_to_str(m, fmt)
+}
+
+/// Format using the default `Canonical` display format (`"12-34-56-ab-cd-ef"`).
+@inline(always)
+pub fn MacAddress.to_str(m: MacAddress) -> str {
+    mac_bytes_to_str(m, .Canonical)
+}
+
+/// Format as RFC 4291 Modified EUI-64 interface identifier (`"1034:56ff:feab:cdef"`).
+@inline(always)
+pub fn MacAddress.to_interface_id(m: MacAddress) -> str {
+    m.to_modified_eui64().to_interface_id()
+}
+
+/// Alias matching `eui48 1.1.0` `MacAddress::to_interfaceid`.
+@inline(always)
+pub fn MacAddress.to_interfaceid(m: MacAddress) -> str {
+    m.to_modified_eui64().to_interface_id()
+}
+
+/// Format as RFC 4291 IPv6 link-local string (`"fe80::1034:56ff:feab:cdef"`).
+@inline(always)
+pub fn MacAddress.to_link_local(m: MacAddress) -> str {
+    m.to_modified_eui64().to_link_local()
+}
+
+// ---------------------------------------------------------------------------
+// Zero-Alloc Eui64 Formatters
+// ---------------------------------------------------------------------------
+
+@inline(always)
+priv fn write_eui64_sep23(e: Eui64, sep: u8, upper: bool, mut out: [u8]) -> u64 fails { FormatError } {
+    if out.len() < 23u64 {
+        fail FormatError.new(23u64, out.len())
+    }
+    let p0: u64 = if upper { pair_up(e.bytes[0u64]) } else { pair_lo(e.bytes[0u64]) }
+    let p1: u64 = if upper { pair_up(e.bytes[1u64]) } else { pair_lo(e.bytes[1u64]) }
+    let p2: u64 = if upper { pair_up(e.bytes[2u64]) } else { pair_lo(e.bytes[2u64]) }
+    let p3: u64 = if upper { pair_up(e.bytes[3u64]) } else { pair_lo(e.bytes[3u64]) }
+    let p4: u64 = if upper { pair_up(e.bytes[4u64]) } else { pair_lo(e.bytes[4u64]) }
+    let p5: u64 = if upper { pair_up(e.bytes[5u64]) } else { pair_lo(e.bytes[5u64]) }
+    let p6: u64 = if upper { pair_up(e.bytes[6u64]) } else { pair_lo(e.bytes[6u64]) }
+    let p7: u64 = if upper { pair_up(e.bytes[7u64]) } else { pair_lo(e.bytes[7u64]) }
+
+    let s: u64 = sep.to_u64()
+    std.bytes.store_u64_le_slice(
+        mut out,
+        0u64,
+        p0 | (s << 16u64) | (p1 << 24u64) | (s << 40u64) | (p2 << 48u64),
+    )
+    out[8u64] = sep
+    std.bytes.store_u64_le_slice(
+        mut out,
+        9u64,
+        p3 | (s << 16u64) | (p4 << 24u64) | (s << 40u64) | (p5 << 48u64),
+    )
+    out[17u64] = sep
+    std.bytes.store_u32_le_slice(
+        mut out,
+        18u64,
+        (p6 | (s << 16u64) | ((p7 & 0xFFu64) << 24u64)).to_u32(),
+    )
+    out[22u64] = ((p7 >> 8u64) & 0xFFu64).to_u8()
+    23u64
+}
+
+@inline(always)
+priv fn write_eui64_group19(e: Eui64, sep: u8, mut out: [u8]) -> u64 fails { FormatError } {
+    if out.len() < 19u64 {
+        fail FormatError.new(19u64, out.len())
+    }
+    std.bytes.store_u32_le_slice(
+        mut out,
+        0u64,
+        (pair_lo(e.bytes[0u64]) | (pair_lo(e.bytes[1u64]) << 16u64)).to_u32(),
+    )
+    out[4u64] = sep
+    std.bytes.store_u32_le_slice(
+        mut out,
+        5u64,
+        (pair_lo(e.bytes[2u64]) | (pair_lo(e.bytes[3u64]) << 16u64)).to_u32(),
+    )
+    out[9u64] = sep
+    std.bytes.store_u32_le_slice(
+        mut out,
+        10u64,
+        (pair_lo(e.bytes[4u64]) | (pair_lo(e.bytes[5u64]) << 16u64)).to_u32(),
+    )
+    out[14u64] = sep
+    std.bytes.store_u32_le_slice(
+        mut out,
+        15u64,
+        (pair_lo(e.bytes[6u64]) | (pair_lo(e.bytes[7u64]) << 16u64)).to_u32(),
+    )
+    19u64
+}
+
+/// Format an [[Eui64]] into `out` with zero heap allocations, returning the
+/// exact number of ASCII bytes written (`16`, `18`, `19`, or `23`).
+@inline(always)
+pub fn format_eui64_into(e: Eui64, fmt: Eui64Format, mut out: [u8]) -> u64 fails { FormatError } {
+    match fmt {
+        .Canonical => write_eui64_sep23(e, 0x2Du8, false, mut out)?,
+        .HexString => write_eui64_sep23(e, 0x3Au8, false, mut out)?,
+        .UpperCanonical => write_eui64_sep23(e, 0x2Du8, true, mut out)?,
+        .UpperColon => write_eui64_sep23(e, 0x3Au8, true, mut out)?,
+        .InterfaceId => write_eui64_group19(e, 0x3Au8, mut out)?,
+        .DotNotation => write_eui64_group19(e, 0x2Eu8, mut out)?,
+        .BareHex => {
+            if out.len() < 16u64 {
+                fail FormatError.new(16u64, out.len())
+            }
+            let w0: u64 = pair_lo(e.bytes[0u64])
+                | (pair_lo(e.bytes[1u64]) << 16u64)
+                | (pair_lo(e.bytes[2u64]) << 32u64)
+                | (pair_lo(e.bytes[3u64]) << 48u64)
+            let w1: u64 = pair_lo(e.bytes[4u64])
+                | (pair_lo(e.bytes[5u64]) << 16u64)
+                | (pair_lo(e.bytes[6u64]) << 32u64)
+                | (pair_lo(e.bytes[7u64]) << 48u64)
+            std.bytes.store_u64_le_slice(mut out, 0u64, w0)
+            std.bytes.store_u64_le_slice(mut out, 8u64, w1)
+            16u64
+        },
+        .Hexadecimal => {
+            if out.len() < 18u64 {
+                fail FormatError.new(18u64, out.len())
+            }
+            std.bytes.store_u16_le_slice(mut out, 0u64, 0x7830u16)
+            let w0: u64 = pair_lo(e.bytes[0u64])
+                | (pair_lo(e.bytes[1u64]) << 16u64)
+                | (pair_lo(e.bytes[2u64]) << 32u64)
+                | (pair_lo(e.bytes[3u64]) << 48u64)
+            let w1: u64 = pair_lo(e.bytes[4u64])
+                | (pair_lo(e.bytes[5u64]) << 16u64)
+                | (pair_lo(e.bytes[6u64]) << 32u64)
+                | (pair_lo(e.bytes[7u64]) << 48u64)
+            std.bytes.store_u64_le_slice(mut out, 2u64, w0)
+            std.bytes.store_u64_le_slice(mut out, 10u64, w1)
+            18u64
+        },
+    }
+}
+
+/// Companion method: format an [[Eui64]] into `out` with zero heap allocations.
+@inline(always)
+pub fn Eui64.format_into(e: Eui64, fmt: Eui64Format, mut out: [u8]) -> u64 fails { FormatError } {
+    format_eui64_into(e, fmt, mut out)?
+}
+
+/// Format an IPv6 link-local address string (`fe80::xxxx:xxxx:xxxx:xxxx`, `25`
+/// bytes) for this [[Eui64]] into `out` with zero heap allocations.
+@inline(always)
+pub fn Eui64.format_link_local_into(e: Eui64, mut out: [u8]) -> u64 fails { FormatError } {
+    if out.len() < 25u64 {
+        fail FormatError.new(25u64, out.len())
+    }
+    // "fe80::" = [0x66, 0x65, 0x38, 0x30, 0x3A, 0x3A]
+    std.bytes.store_u32_le_slice(mut out, 0u64, 0x3038_6566u32)
+    std.bytes.store_u16_le_slice(mut out, 4u64, 0x3A3Au16)
+    let _ = write_eui64_group19(e, 0x3Au8, mut out[6u64..25u64])?
+    25u64
+}
+
+// ---------------------------------------------------------------------------
+// Ergonomic Owned String Helpers (Eui64)
+// ---------------------------------------------------------------------------
+
+priv fn eui64_bytes_to_str(e: Eui64, fmt: Eui64Format) -> str {
+    let buf: [u8; 24] = [0u8; 24]
+    let n: u64 = format_eui64_into(e, fmt, mut buf) catch {
+        FormatError { .. } => 0u64,
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n)
+    out.push_bytes(buf[0u64..n])
+    out.into_str_lossy()
+}
+
+/// Format as IEEE canonical lowercase hyphen EUI-64 (`"12-34-56-ff-fe-ab-cd-ef"`).
+@inline(always)
+pub fn Eui64.to_canonical(e: Eui64) -> str {
+    eui64_bytes_to_str(e, .Canonical)
+}
+
+/// Format as colon-separated lowercase hex EUI-64 (`"12:34:56:ff:fe:ab:cd:ef"`).
+@inline(always)
+pub fn Eui64.to_hex_string(e: Eui64) -> str {
+    eui64_bytes_to_str(e, .HexString)
+}
+
+/// Format as colon-separated lowercase hex EUI-64 (`"12:34:56:ff:fe:ab:cd:ef"`).
+@inline(always)
+pub fn Eui64.to_colon(e: Eui64) -> str {
+    eui64_bytes_to_str(e, .HexString)
+}
+
+/// Format as uppercase hyphen EUI-64 (`"12-34-56-FF-FE-AB-CD-EF"`).
+@inline(always)
+pub fn Eui64.to_upper_canonical(e: Eui64) -> str {
+    eui64_bytes_to_str(e, .UpperCanonical)
+}
+
+/// Format as uppercase colon EUI-64 (`"12:34:56:FF:FE:AB:CD:EF"`).
+@inline(always)
+pub fn Eui64.to_upper_colon(e: Eui64) -> str {
+    eui64_bytes_to_str(e, .UpperColon)
+}
+
+/// Format as IPv6 interface identifier (`"1234:56ff:feab:cdef"`).
+@inline(always)
+pub fn Eui64.to_interface_id(e: Eui64) -> str {
+    eui64_bytes_to_str(e, .InterfaceId)
+}
+
+/// Format as 16-bit dot notation (`"1234.56ff.feab.cdef"`).
+@inline(always)
+pub fn Eui64.to_dot_string(e: Eui64) -> str {
+    eui64_bytes_to_str(e, .DotNotation)
+}
+
+/// Format as bare 16-character lowercase hex (`"123456fffeabcdef"`).
+@inline(always)
+pub fn Eui64.to_bare_hex(e: Eui64) -> str {
+    eui64_bytes_to_str(e, .BareHex)
+}
+
+/// Format as `0x`-prefixed lowercase hex (`"0x123456fffeabcdef"`).
+@inline(always)
+pub fn Eui64.to_hexadecimal(e: Eui64) -> str {
+    eui64_bytes_to_str(e, .Hexadecimal)
+}
+
+/// Format in the explicitly chosen [[Eui64Format]].
+@inline(always)
+pub fn Eui64.to_string(e: Eui64, fmt: Eui64Format) -> str {
+    eui64_bytes_to_str(e, fmt)
+}
+
+/// Format using the default `Canonical` display format.
+@inline(always)
+pub fn Eui64.to_str(e: Eui64) -> str {
+    eui64_bytes_to_str(e, .Canonical)
+}
+
+/// Format as IPv6 link-local string (`"fe80::1234:56ff:feab:cdef"`).
+pub fn Eui64.to_link_local(e: Eui64) -> str {
+    let buf: [u8; 28] = [0u8; 28]
+    let n: u64 = e.format_link_local_into(mut buf) catch {
+        FormatError { .. } => 0u64,
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n)
+    out.push_bytes(buf[0u64..n])
+    out.into_str_lossy()
+}

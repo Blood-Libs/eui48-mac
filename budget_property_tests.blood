@@ -1,0 +1,400 @@
+/// Zero-allocation `@budget(max_heap_allocs: 0)` proofs, `std.Tape` property
+/// tests, and zero-trap fuzz suites for `eui48_mac`.
+namespace eui48_mac
+
+// ---------------------------------------------------------------------------
+// 1. `@budget(max_heap_allocs: 0)` Zero-Allocation Proofs
+// ---------------------------------------------------------------------------
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_mac_parse() -> u64 fails { ParseError } {
+    let m1: MacAddress = parse_bytes("12-34-56-ab-cd-ef")?
+    let m2: MacAddress = parse_bytes("12:34:56:AB:CD:EF")?
+    let m3: MacAddress = parse_bytes("1234.56ab.CDEF")?
+    let m4: MacAddress = parse_bytes("123456abcdef")?
+    let m5: MacAddress = parse_bytes("0x123456ABCDEF")?
+    assert m1 == m2 && m2 == m3 && m3 == m4 && m4 == m5
+
+    // Error paths must also allocate zero heap memory
+    let errs: u64 = 0u64
+    if (try parse_bytes("")).is_err() { errs += 1u64 }
+    if (try parse_bytes("12:34-56:78:9a:bc")).is_err() { errs += 1u64 }
+    if (try parse_bytes("12:34:56:78:9a:gg")).is_err() { errs += 1u64 }
+    if (try parse_bytes("0X123456abcdef")).is_err() { errs += 1u64 }
+    if (try parse_bytes("1234.5678.zzzz")).is_err() { errs += 1u64 }
+    if (try parse_bytes("1234567890zz")).is_err() { errs += 1u64 }
+    assert errs == 6u64
+    m1.to_u64() + errs
+}
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_mac_format_into() -> u64 fails { FormatError } {
+    let mac: MacAddress = MacAddress.new([0xDEu8, 0xADu8, 0xBEu8, 0xEFu8, 0xCAu8, 0xFEu8])
+    let buf: [u8; 32] = [0u8; 32]
+    let total: u64 = 0u64
+    total += mac.format_into(.Canonical, mut buf)?
+    total += mac.format_into(.HexString, mut buf)?
+    total += mac.format_into(.UpperCanonical, mut buf)?
+    total += mac.format_into(.UpperColon, mut buf)?
+    total += mac.format_into(.DotNotation, mut buf)?
+    total += mac.format_into(.BareHex, mut buf)?
+    total += mac.format_into(.Hexadecimal, mut buf)?
+    total += mac.format_interface_id_into(mut buf)?
+    total += mac.format_link_local_into(mut buf)?
+    total
+}
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_eui64_and_slaac() -> u64 fails { ParseError, FormatError } {
+    let e1: Eui64 = Eui64.parse_bytes("02-0c-29-ff-fe-68-22-3c")?
+    let e2: Eui64 = Eui64.parse_bytes("02:0c:29:ff:fe:68:22:3c")?
+    let e3: Eui64 = Eui64.parse_bytes("020c:29ff:fe68:223c")?
+    let e4: Eui64 = Eui64.parse_bytes("020c.29ff.fe68.223c")?
+    let e5: Eui64 = Eui64.parse_bytes("020c29fffe68223c")?
+    let e6: Eui64 = Eui64.parse_bytes("0x020c29fffe68223c")?
+    assert e1 == e2 && e2 == e3 && e3 == e4 && e4 == e5 && e5 == e6
+
+    let buf: [u8; 32] = [0u8; 32]
+    let wrote: u64 = 0u64
+    wrote += e1.format_into(.Canonical, mut buf)?
+    wrote += e1.format_into(.HexString, mut buf)?
+    wrote += e1.format_into(.UpperCanonical, mut buf)?
+    wrote += e1.format_into(.UpperColon, mut buf)?
+    wrote += e1.format_into(.InterfaceId, mut buf)?
+    wrote += e1.format_into(.DotNotation, mut buf)?
+    wrote += e1.format_into(.BareHex, mut buf)?
+    wrote += e1.format_into(.Hexadecimal, mut buf)?
+    wrote += e1.format_link_local_into(mut buf)?
+    let ll: [u8; 16] = e1.to_ipv6_link_local()
+    assert ll[0u64] == 0xFEu8 && ll[1u64] == 0x80u8
+    wrote
+}
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_compat_parser() -> u64 fails { ParseError } {
+    let m1: MacAddress = parse_bytes_compat("0x1234567890A")?
+    let m2: MacAddress = parse_bytes_compat("!0x00000000000")?
+    assert m1.bytes[5u64] == 0x0Au8
+    assert m2.is_nil()
+    let errs: u64 = 0u64
+    if (try parse_bytes_compat("0x0x0x0x0x0x0x")).is_err() { errs += 1u64 }
+    if (try parse_bytes_compat("::::::::::::::")).is_err() { errs += 1u64 }
+    errs
+}
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_parse_predicates_format_pipeline() -> u64 fails { ParseError, FormatError } {
+    let m: MacAddress = parse_bytes("00:0c:29:68:22:3c")?
+    assert m.is_unicast() && m.is_universal() && m.is_interface()
+    assert !m.is_nil() && !m.is_broadcast() && !m.is_local()
+    let buf: [u8; 32] = [0u8; 32]
+    let n1: u64 = m.format_into(.Canonical, mut buf)?
+    let m2: MacAddress = parse_bytes(buf[0u64..n1])?
+    assert m2 == m
+    let n2: u64 = m.format_into(.HexString, mut buf)?
+    let m3: MacAddress = parse_bytes(buf[0u64..n2])?
+    assert m3 == m
+    let n3: u64 = m.format_into(.DotNotation, mut buf)?
+    let m4: MacAddress = parse_bytes(buf[0u64..n3])?
+    assert m4 == m
+    n1 + n2 + n3
+}
+
+test "budget_zero_alloc_mac_parse" {
+    assert proof_zero_alloc_mac_parse()? > 0u64
+}
+
+test "budget_zero_alloc_mac_format_into" {
+    assert proof_zero_alloc_mac_format_into()? == 152u64
+}
+
+test "budget_zero_alloc_eui64_and_slaac" {
+    assert proof_zero_alloc_eui64_and_slaac()? == 189u64
+}
+
+test "budget_zero_alloc_compat_parser" {
+    assert proof_zero_alloc_compat_parser()? == 2u64
+}
+
+test "budget_zero_alloc_parse_predicates_format_pipeline" {
+    assert proof_zero_alloc_parse_predicates_format_pipeline()? == 48u64
+}
+
+// ---------------------------------------------------------------------------
+// 2. `std.Tape` Property Tests
+// ---------------------------------------------------------------------------
+
+priv fn tape_mac(mut t: std.Tape) -> MacAddress {
+    MacAddress.new([
+        t.pick(256u64).to_u8(),
+        t.pick(256u64).to_u8(),
+        t.pick(256u64).to_u8(),
+        t.pick(256u64).to_u8(),
+        t.pick(256u64).to_u8(),
+        t.pick(256u64).to_u8(),
+    ])
+}
+
+priv fn tape_eui64(mut t: std.Tape) -> Eui64 {
+    Eui64.new([
+        t.pick(256u64).to_u8(),
+        t.pick(256u64).to_u8(),
+        t.pick(256u64).to_u8(),
+        t.pick(256u64).to_u8(),
+        t.pick(256u64).to_u8(),
+        t.pick(256u64).to_u8(),
+        t.pick(256u64).to_u8(),
+        t.pick(256u64).to_u8(),
+    ])
+}
+
+test "property_mac_roundtrip_all_seven_formats" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let mac: MacAddress = tape_mac(mut t)
+    let formats: [MacAddressFormat; 7] = [
+        .Canonical,
+        .HexString,
+        .UpperCanonical,
+        .UpperColon,
+        .DotNotation,
+        .BareHex,
+        .Hexadecimal,
+    ]
+    let buf: [u8; 32] = [0u8; 32]
+    let i: u64 = 0u64
+    while i < 7u64 {
+        let fmt: MacAddressFormat = formats[i]
+        let n: u64 = mac.format_into(fmt, mut buf)?
+        assert n == fmt.encoded_len()
+        let reparsed: MacAddress = parse_bytes(buf[0u64..n])?
+        assert reparsed == mac
+        let compat: MacAddress = parse_bytes_compat(buf[0u64..n])?
+        assert compat == mac
+        i += 1u64
+    }
+}
+
+test "property_mac_predicates_invariants" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let mac: MacAddress = tape_mac(mut t)
+    assert mac.is_unicast() == !mac.is_multicast()
+    assert mac.is_universal() == !mac.is_local()
+    assert mac.is_interface() == (mac.is_unicast() && !mac.is_nil())
+
+    if mac.is_nil() {
+        assert mac.is_unicast() && mac.is_universal() && !mac.is_broadcast() && !mac.is_interface()
+    }
+    if mac.is_broadcast() {
+        assert mac.is_multicast() && mac.is_local() && !mac.is_nil() && !mac.is_interface()
+    }
+    if mac.is_ipv4_multicast() {
+        assert mac.is_multicast() && mac.is_universal()
+    }
+    if mac.is_ipv6_multicast() {
+        assert mac.is_multicast() && mac.is_local()
+    }
+
+    let loc: MacAddress = mac.with_local()
+    assert loc.is_local() && loc.with_local() == loc
+    let uni: MacAddress = mac.with_universal()
+    assert uni.is_universal() && uni.with_universal() == uni
+}
+
+test "property_mac_u64_oui_nic_and_ord" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let a: MacAddress = tape_mac(mut t)
+    let b: MacAddress = tape_mac(mut t)
+    assert MacAddress.from_u64(a.to_u64()) == a
+    assert MacAddress.from_u64_checked(a.to_u64()) == .Some(a)
+    assert MacAddress.from_oui_nic(a.oui(), a.nic()) == a
+    assert a.cmp(b) == a.to_u64().cmp(b.to_u64())
+}
+
+test "property_eui64_roundtrip_all_eight_formats_and_slaac" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let eui: Eui64 = tape_eui64(mut t)
+    let formats: [Eui64Format; 8] = [
+        .Canonical,
+        .HexString,
+        .UpperCanonical,
+        .UpperColon,
+        .InterfaceId,
+        .DotNotation,
+        .BareHex,
+        .Hexadecimal,
+    ]
+    let buf: [u8; 32] = [0u8; 32]
+    let i: u64 = 0u64
+    while i < 8u64 {
+        let fmt: Eui64Format = formats[i]
+        let n: u64 = eui.format_into(fmt, mut buf)?
+        assert n == fmt.encoded_len()
+        assert Eui64.parse_bytes(buf[0u64..n])? == eui
+        i += 1u64
+    }
+    assert Eui64.from_u64(eui.to_u64()) == eui
+    assert eui.is_unicast() == !eui.is_multicast()
+    assert eui.is_universal() == !eui.is_local()
+
+    let mac: MacAddress = tape_mac(mut t)
+    let plain64: Eui64 = mac.to_eui64()
+    assert plain64.is_eui48_mapped()
+    assert plain64.to_mac() == .Some(mac)
+    assert plain64.is_local() == mac.is_local()
+
+    let mod64: Eui64 = mac.to_modified_eui64()
+    assert mod64.is_eui48_mapped()
+    assert mod64.from_modified_to_mac() == .Some(mac)
+    assert mod64.is_local() == mac.is_universal()
+
+    let ll: [u8; 16] = mac.to_ipv6_link_local()
+    assert ll[0u64] == 0xFEu8 && ll[1u64] == 0x80u8
+    assert ll[8u64] == mod64.bytes[0u64] && ll[15u64] == mod64.bytes[7u64]
+}
+
+test "property_case_insensitive_hex_parsing" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let mac: MacAddress = tape_mac(mut t)
+    let formats: [MacAddressFormat; 5] = [
+        .Canonical,
+        .HexString,
+        .DotNotation,
+        .BareHex,
+        .Hexadecimal,
+    ]
+    let fmt: MacAddressFormat = formats[t.pick(5u64)]
+    let buf: [u8; 32] = [0u8; 32]
+    let n: u64 = mac.format_into(fmt, mut buf)?
+    // Randomly flip ASCII case of hex letters a..f (skipping 'x' at index 1 in 0x...)
+    let start: u64 = if fmt == .Hexadecimal { 2u64 } else { 0u64 }
+    let i: u64 = start
+    while i < n {
+        let c: u8 = buf[i]
+        if c >= 0x61u8 && c <= 0x66u8 && t.pick(2u64) == 1u64 {
+            buf[i] = c - 0x20u8
+        }
+        i += 1u64
+    }
+    assert parse_bytes(buf[0u64..n])? == mac
+}
+
+test "property_eui64_case_insensitive_and_range_roundtrip" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let eui: Eui64 = tape_eui64(mut t)
+    let formats: [Eui64Format; 6] = [
+        .Canonical,
+        .HexString,
+        .InterfaceId,
+        .DotNotation,
+        .BareHex,
+        .Hexadecimal,
+    ]
+    let fmt: Eui64Format = formats[t.pick(6u64)]
+    let buf: [u8; 32] = [0u8; 32]
+    buf[0u64] = 0x5Bu8 // '['
+    let n: u64 = eui.format_into(fmt, mut buf[1u64..32u64])?
+    let start: u64 = if fmt == .Hexadecimal { 3u64 } else { 1u64 }
+    let i: u64 = start
+    while i < 1u64 + n {
+        let c: u8 = buf[i]
+        if c >= 0x61u8 && c <= 0x66u8 && t.pick(2u64) == 1u64 {
+            buf[i] = c - 0x20u8
+        }
+        i += 1u64
+    }
+    buf[1u64 + n] = 0x5Du8 // ']'
+    assert Eui64.parse_bytes_range(buf, 1u64, 1u64 + n)? == eui
+}
+
+// ---------------------------------------------------------------------------
+// 3. Zero-Trap Fuzz Tests
+// ---------------------------------------------------------------------------
+
+test "fuzz_arbitrary_bytes_mac_parse_zero_traps" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let len: u64 = t.pick(36u64)
+    let raw: Vec<u8> = Vec.with_capacity(len)
+    let alphabet: [u8; 26] = [
+        0x30u8, 0x31u8, 0x39u8, 0x41u8, 0x46u8, 0x47u8, 0x61u8, 0x66u8,
+        0x67u8, 0x78u8, 0x58u8, 0x3Au8, 0x2Du8, 0x2Eu8, 0x20u8, 0x21u8,
+        0x2Fu8, 0x40u8, 0x60u8, 0x5Fu8, 0x00u8, 0x7Fu8, 0x80u8, 0xB0u8,
+        0xC1u8, 0xFFu8,
+    ]
+    let i: u64 = 0u64
+    while i < len {
+        let b: u8 = if t.pick(4u64) == 0u64 {
+            t.pick(256u64).to_u8()
+        } else {
+            alphabet[t.pick(26u64)]
+        }
+        raw.push(b)
+        i += 1u64
+    }
+    let sl: [u8] = raw.view_of()
+    let r_strict: Result<MacAddress, ParseError> = try parse_bytes(sl)
+    let r_compat: Result<MacAddress, ParseError> = try parse_bytes_compat(sl)
+
+    // Invariant: strict acceptance always implies compat acceptance with identical bytes
+    if r_strict is .Ok(m_strict) {
+        assert r_compat is .Ok(m_compat) && m_compat == m_strict
+    }
+    assert sl.len() == len
+}
+
+test "fuzz_arbitrary_bytes_eui64_parse_zero_traps" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let len: u64 = t.pick(36u64)
+    let raw: Vec<u8> = Vec.with_capacity(len)
+    let i: u64 = 0u64
+    while i < len {
+        raw.push(t.pick(256u64).to_u8())
+        i += 1u64
+    }
+    let sl: [u8] = raw.view_of()
+    let r: Result<Eui64, ParseError> = try Eui64.parse_bytes(sl)
+    if r is .Ok(e) {
+        let out: [u8; 32] = [0u8; 32]
+        let n: u64 = e.format_into(.Canonical, mut out)?
+        assert n == 23u64
+    }
+    assert sl.len() == len
+}
+
+test "fuzz_mutated_valid_mac_zero_traps" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let mac: MacAddress = tape_mac(mut t)
+    let formats: [MacAddressFormat; 5] = [
+        .Canonical,
+        .HexString,
+        .DotNotation,
+        .BareHex,
+        .Hexadecimal,
+    ]
+    let buf: [u8; 32] = [0u8; 32]
+    let n: u64 = mac.format_into(formats[t.pick(5u64)], mut buf)?
+    let idx: u64 = t.pick(n)
+    buf[idx] = t.pick(256u64).to_u8()
+    let cut: u64 = t.pick(n + 1u64)
+    let _ = try parse_bytes(buf[0u64..cut])
+    let _ = try parse_bytes_compat(buf[0u64..cut])
+    assert cut <= n
+}
+
+test "fuzz_mutated_valid_eui64_zero_traps" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let eui: Eui64 = tape_eui64(mut t)
+    let formats: [Eui64Format; 5] = [
+        .Canonical,
+        .HexString,
+        .InterfaceId,
+        .BareHex,
+        .Hexadecimal,
+    ]
+    let buf: [u8; 32] = [0u8; 32]
+    let n: u64 = eui.format_into(formats[t.pick(5u64)], mut buf)?
+    let idx: u64 = t.pick(n)
+    buf[idx] = t.pick(256u64).to_u8()
+    let cut: u64 = t.pick(n + 1u64)
+    let _ = try Eui64.parse_bytes(buf[0u64..cut])
+    assert cut <= n
+}

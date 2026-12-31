@@ -1,0 +1,583 @@
+/// High-throughput zero-allocation parsers for [[MacAddress]] (EUI-48) and
+/// [[Eui64]] (EUI-64), plus exact legacy `eui48 1.1.0` compatibility scanner.
+///
+/// Architecture:
+/// - **SWAR branchless 8-byte & 4-byte ASCII hex validation + decoding** for
+///   lengths `12` (`xxxxxxxxxxxx`), `14` (`0xxxxxxxxxxxxx`, `xxxx.xxxx.xxxx`),
+///   `17` (`xx:xx:xx:xx:xx:xx`, `xx-xx-xx-xx-xx-xx`), and EUI-64 lengths
+///   `16`, `18`, `19`, `23` — zero heap allocations, minimal loads, single-branch
+///   hot paths.
+/// - **256-byte hexadecimal LUT (`HEX_LUT`)** for exact error-offset diagnosis,
+///   23-byte EUI-64 parsing, and legacy `eui48 1.1.0` compatibility parsing.
+/// - Strict IEEE parser rejects mixed separators, non-hex digits, malformed
+///   prefixes (including uppercase `0X`), and invalid lengths.
+namespace eui48_mac
+
+// ---------------------------------------------------------------------------
+// 256-Byte Hexadecimal Lookup Table (0xFF = invalid, 0x00..=0x0F = nibble)
+// ---------------------------------------------------------------------------
+
+priv const HEX_LUT: [u8; 256] = b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\xff\xff\xff\xff\xff\xff\xff\x0a\x0b\x0c\x0d\x0e\x0f\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x0a\x0b\x0c\x0d\x0e\x0f\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"
+
+// ---------------------------------------------------------------------------
+// SWAR Branchless 8-Byte & 4-Byte ASCII Hex Decoders
+// ---------------------------------------------------------------------------
+
+/// Validate 8 ASCII bytes packed in `w` (little-endian): returns `true` iff
+/// every byte is in `'0'..'9'`, `'A'..'F'`, or `'a'..'f'`.
+///
+/// Masking with `0x7F` prevents any intra-word carry across lanes; `& ~w`
+/// ensures every original byte had bit 7 == 0 (pure ASCII).
+@inline(always)
+@overflow(wrap)
+priv fn swar_is_hex8(w: u64) -> bool {
+    let a: u64 = w & 0x7F7F_7F7F_7F7F_7F7Fu64
+    let is_digit: u64 = (a + 0x5050_5050_5050_5050u64) & ~(a + 0x4646_4646_4646_4646u64)
+    let lo: u64 = a | 0x2020_2020_2020_2020u64
+    let is_alpha: u64 = (lo + 0x1F1F_1F1F_1F1F_1F1Fu64) & ~(lo + 0x1919_1919_1919_1919u64)
+    ((is_digit | is_alpha) & ~w & 0x8080_8080_8080_8080u64) == 0x8080_8080_8080_8080u64
+}
+
+/// Convert 8 already-validated ASCII hex bytes in `w` into 8 nibble lanes (`0..15`).
+@inline(always)
+@overflow(wrap)
+priv fn swar_hex8_nibbles(w: u64) -> u64 {
+    (w & 0x0F0F_0F0F_0F0F_0F0Fu64) + ((w >> 6u64) & 0x0101_0101_0101_0101u64) * 9u64
+}
+
+/// Validate 4 ASCII bytes packed in `w` (little-endian).
+@inline(always)
+@overflow(wrap)
+priv fn swar_is_hex4(w: u32) -> bool {
+    let a: u32 = w & 0x7F7F_7F7Fu32
+    let is_digit: u32 = (a + 0x5050_5050u32) & ~(a + 0x4646_4646u32)
+    let lo: u32 = a | 0x2020_2020u32
+    let is_alpha: u32 = (lo + 0x1F1F_1F1Fu32) & ~(lo + 0x1919_1919u32)
+    ((is_digit | is_alpha) & ~w & 0x8080_8080u32) == 0x8080_8080u32
+}
+
+/// Convert 4 already-validated ASCII hex bytes in `w` into 4 nibble lanes (`0..15`).
+@inline(always)
+@overflow(wrap)
+priv fn swar_hex4_nibbles(w: u32) -> u32 {
+    (w & 0x0F0F_0F0Fu32) + ((w >> 6u32) & 0x0101_0101u32) * 9u32
+}
+
+// ---------------------------------------------------------------------------
+// Cold Error-Location Helpers (Called Only on Invalid Inputs)
+// ---------------------------------------------------------------------------
+
+priv fn first_bad_hex(input: [u8], base: u64, rel_start: u64, count: u64) -> ParseError {
+    let i: u64 = 0u64
+    while i < count {
+        if HEX_LUT[input[base + rel_start + i].to_u64()] == 0xFFu8 {
+            return .InvalidCharacter(rel_start + i)
+        }
+        i += 1u64
+    }
+    .InvalidCharacter(rel_start)
+}
+
+priv fn first_bad_sep_17(input: [u8], from: u64) -> ParseError {
+    let s0: u8 = input[from + 2u64]
+    if s0 != 0x3Au8 && s0 != 0x2Du8 {
+        return .InvalidSeparator(2u64)
+    }
+    if input[from + 5u64] != s0 {
+        return .InvalidSeparator(5u64)
+    }
+    if input[from + 8u64] != s0 {
+        return .InvalidSeparator(8u64)
+    }
+    if input[from + 11u64] != s0 {
+        return .InvalidSeparator(11u64)
+    }
+    .InvalidSeparator(14u64)
+}
+
+priv fn first_bad_hex_17(input: [u8], from: u64) -> ParseError {
+    let pos: u64 = 0u64
+    while pos < 17u64 {
+        if HEX_LUT[input[from + pos].to_u64()] == 0xFFu8 {
+            return .InvalidCharacter(pos)
+        }
+        if HEX_LUT[input[from + pos + 1u64].to_u64()] == 0xFFu8 {
+            return .InvalidCharacter(pos + 1u64)
+        }
+        pos += 3u64
+    }
+    .InvalidCharacter(0u64)
+}
+
+priv fn first_bad_hex_dot14(input: [u8], from: u64) -> ParseError {
+    let g: u64 = 0u64
+    while g < 15u64 {
+        let j: u64 = 0u64
+        while j < 4u64 {
+            if HEX_LUT[input[from + g + j].to_u64()] == 0xFFu8 {
+                return .InvalidCharacter(g + j)
+            }
+            j += 1u64
+        }
+        g += 5u64
+    }
+    .InvalidCharacter(0u64)
+}
+
+// ---------------------------------------------------------------------------
+// Strict Fast-Path EUI-48 / MAC-48 Parsers
+// ---------------------------------------------------------------------------
+
+/// Parse a 17-byte `xx:xx:xx:xx:xx:xx` or `xx-xx-xx-xx-xx-xx` address using
+/// two `u64` SWAR loads + one separator byte load.
+@inline(always)
+@overflow(wrap)
+priv fn parse_mac_17(input: [u8], from: u64) -> MacAddress fails { ParseError } {
+    let w0: u64 = std.bytes.load_u64_le(input, from)
+    let sep: u8 = input[from + 8u64]
+    let w1: u64 = std.bytes.load_u64_le(input, from + 9u64)
+
+    let sep_pat: u64 = (sep.to_u64() << 16u64) | (sep.to_u64() << 40u64)
+    let sep_bad: u64 = ((w0 ^ sep_pat) | (w1 ^ sep_pat)) & 0x0000_FF00_00FF_0000u64
+    if (sep != 0x3Au8 && sep != 0x2Du8) || sep_bad != 0u64 {
+        fail first_bad_sep_17(input, from)
+    }
+
+    // Replace verified separator bytes (lanes 2 and 5) with '0' (0x30) for SWAR validation
+    let z0: u64 = (w0 & 0xFFFF_00FF_FF00_FFFFu64) | 0x0000_3000_0030_0000u64
+    let z1: u64 = (w1 & 0xFFFF_00FF_FF00_FFFFu64) | 0x0000_3000_0030_0000u64
+    if !swar_is_hex8(z0) || !swar_is_hex8(z1) {
+        fail first_bad_hex_17(input, from)
+    }
+
+    let n0: u64 = swar_hex8_nibbles(z0)
+    let n1: u64 = swar_hex8_nibbles(z1)
+
+    MacAddress {
+        bytes: [
+            (((n0 & 0x0Fu64) << 4u64) | ((n0 >> 8u64) & 0x0Fu64)).to_u8(),
+            ((((n0 >> 24u64) & 0x0Fu64) << 4u64) | ((n0 >> 32u64) & 0x0Fu64)).to_u8(),
+            ((((n0 >> 48u64) & 0x0Fu64) << 4u64) | ((n0 >> 56u64) & 0x0Fu64)).to_u8(),
+            (((n1 & 0x0Fu64) << 4u64) | ((n1 >> 8u64) & 0x0Fu64)).to_u8(),
+            ((((n1 >> 24u64) & 0x0Fu64) << 4u64) | ((n1 >> 32u64) & 0x0Fu64)).to_u8(),
+            ((((n1 >> 48u64) & 0x0Fu64) << 4u64) | ((n1 >> 56u64) & 0x0Fu64)).to_u8(),
+        ],
+    }
+}
+
+/// Parse 12 contiguous hex digits at `input[from..from + 12]` via 1 `u64` + 1 `u32` SWAR load.
+@inline(always)
+@overflow(wrap)
+priv fn parse_mac_hex12(input: [u8], from: u64, rel_offset: u64) -> MacAddress fails { ParseError } {
+    let w0: u64 = std.bytes.load_u64_le(input, from)
+    let w1: u32 = std.bytes.load_u32_le(input, from + 8u64)
+    if !swar_is_hex8(w0) || !swar_is_hex4(w1) {
+        fail first_bad_hex(input, from - rel_offset, rel_offset, 12u64)
+    }
+    let n0: u64 = swar_hex8_nibbles(w0)
+    let n1: u32 = swar_hex4_nibbles(w1)
+    let p0: u64 = ((n0 & 0x000F_000F_000F_000Fu64) << 4u64)
+        | ((n0 >> 8u64) & 0x000F_000F_000F_000Fu64)
+    let p1: u32 = ((n1 & 0x000F_000Fu32) << 4u32) | ((n1 >> 8u32) & 0x000F_000Fu32)
+    MacAddress {
+        bytes: [
+            (p0 & 0xFFu64).to_u8(),
+            ((p0 >> 16u64) & 0xFFu64).to_u8(),
+            ((p0 >> 32u64) & 0xFFu64).to_u8(),
+            ((p0 >> 48u64) & 0xFFu64).to_u8(),
+            (p1 & 0xFFu32).to_u8(),
+            ((p1 >> 16u32) & 0xFFu32).to_u8(),
+        ],
+    }
+}
+
+/// Parse a 14-byte Cisco dot (`xxxx.xxxx.xxxx`) or `0x`-prefixed (`0xxxxxxxxxxxxx`) address.
+@inline(always)
+@overflow(wrap)
+priv fn parse_mac_14(input: [u8], from: u64) -> MacAddress fails { ParseError } {
+    // Check `0x` prefix (`0x30`, `0x78` -> LE u16 `0x7830`)
+    if std.bytes.load_u16_le(input, from) == 0x7830u16 {
+        return parse_mac_hex12(input, from + 2u64, 2u64)?
+    }
+    // Otherwise Cisco dot notation `xxxx.xxxx.xxxx`
+    if input[from + 4u64] != 0x2Eu8 {
+        if input[from] == 0x30u8 && input[from + 1u64] == 0x58u8 {
+            // Uppercase `0X` is rejected for parity with `eui48 1.1.0`
+            fail .InvalidCharacter(1u64)
+        }
+        fail .InvalidSeparator(4u64)
+    }
+    if input[from + 9u64] != 0x2Eu8 {
+        fail .InvalidSeparator(9u64)
+    }
+    let w0: u32 = std.bytes.load_u32_le(input, from)
+    let w1: u32 = std.bytes.load_u32_le(input, from + 5u64)
+    let w2: u32 = std.bytes.load_u32_le(input, from + 10u64)
+    if !swar_is_hex4(w0) || !swar_is_hex4(w1) || !swar_is_hex4(w2) {
+        fail first_bad_hex_dot14(input, from)
+    }
+    let n0: u32 = swar_hex4_nibbles(w0)
+    let n1: u32 = swar_hex4_nibbles(w1)
+    let n2: u32 = swar_hex4_nibbles(w2)
+    let p0: u32 = ((n0 & 0x000F_000Fu32) << 4u32) | ((n0 >> 8u32) & 0x000F_000Fu32)
+    let p1: u32 = ((n1 & 0x000F_000Fu32) << 4u32) | ((n1 >> 8u32) & 0x000F_000Fu32)
+    let p2: u32 = ((n2 & 0x000F_000Fu32) << 4u32) | ((n2 >> 8u32) & 0x000F_000Fu32)
+    MacAddress {
+        bytes: [
+            (p0 & 0xFFu32).to_u8(),
+            ((p0 >> 16u32) & 0xFFu32).to_u8(),
+            (p1 & 0xFFu32).to_u8(),
+            ((p1 >> 16u32) & 0xFFu32).to_u8(),
+            (p2 & 0xFFu32).to_u8(),
+            ((p2 >> 16u32) & 0xFFu32).to_u8(),
+        ],
+    }
+}
+
+/// Strictly parse a [[MacAddress]] from `input[from..to]` with zero heap allocations.
+///
+/// Accepts all five standard representations (case-insensitive hex):
+/// - `xx-xx-xx-xx-xx-xx` (`17` bytes, IEEE canonical)
+/// - `xx:xx:xx:xx:xx:xx` (`17` bytes, colon hex string)
+/// - `xxxx.xxxx.xxxx` (`14` bytes, Cisco dot notation)
+/// - `0xxxxxxxxxxxxx` (`14` bytes, lowercase `0x` hexadecimal)
+/// - `xxxxxxxxxxxx` (`12` bytes, bare hexadecimal)
+///
+/// Rejects mixed separators, non-hex characters, malformed prefixes, and any
+/// other length.
+@inline(always)
+pub fn parse_bytes_range(input: [u8], from: u64, to: u64) -> MacAddress fails { ParseError }
+    requires from <= to && to <= input.len
+{
+    let len: u64 = to - from
+    if len == 17u64 {
+        return parse_mac_17(input, from)?
+    }
+    if len == 14u64 {
+        return parse_mac_14(input, from)?
+    }
+    if len == 12u64 {
+        return parse_mac_hex12(input, from, 0u64)?
+    }
+    fail .InvalidLength(len)
+}
+
+/// Strictly parse a [[MacAddress]] from a byte slice with zero heap allocations.
+@inline(always)
+pub fn parse_bytes(input: [u8]) -> MacAddress fails { ParseError } {
+    parse_bytes_range(input, 0u64, input.len())?
+}
+
+/// Strictly parse a [[MacAddress]] from a string slice with zero heap allocations.
+@inline(always)
+pub fn parse_str(input: str) -> MacAddress fails { ParseError } {
+    parse_bytes_range(input, 0u64, input.len())?
+}
+
+/// Companion method: strictly parse a [[MacAddress]] from `input[from..to]`.
+@inline(always)
+pub fn MacAddress.parse_bytes_range(input: [u8], from: u64, to: u64) -> MacAddress fails { ParseError }
+    requires from <= to && to <= input.len
+{
+    parse_bytes_range(input, from, to)?
+}
+
+/// Companion method: strictly parse a [[MacAddress]] from a byte slice.
+@inline(always)
+pub fn MacAddress.parse_bytes(input: [u8]) -> MacAddress fails { ParseError } {
+    parse_bytes(input)?
+}
+
+/// Companion method: strictly parse a [[MacAddress]] from a string slice.
+@inline(always)
+pub fn MacAddress.parse_str(input: str) -> MacAddress fails { ParseError } {
+    parse_str(input)?
+}
+
+// ---------------------------------------------------------------------------
+// Legacy `eui48 1.1.0` Compatibility Parser (Zero-Alloc Regex-Equivalent DFA)
+// ---------------------------------------------------------------------------
+
+/// Parse a [[MacAddress]] using exact `eui48 1.1.0` legacy regex semantics:
+/// `len in 11..=17`, scanning leftmost-first non-overlapping matches of
+/// `(0x)?([0-9a-fA-F]{1,2})[:.-]?`, returning `.InvalidLength(len)` or
+/// `.InvalidByteCount(matched, partial)` on failure. Zero heap allocations.
+pub fn parse_bytes_compat(input: [u8]) -> MacAddress fails { ParseError } {
+    let n: u64 = input.len()
+    if n < 11u64 || n > 17u64 {
+        fail .InvalidLength(n)
+    }
+    let eui: [u8; 6] = [0u8; 6]
+    let count: u64 = 0u64
+    let pos: u64 = 0u64
+
+    while pos < n {
+        // Try optional `0x` followed by at least 1 hex digit; if no hex follows
+        // `0x`, backtrack so the `'0'` itself matches as a hex digit (matching
+        // regex `(0x)?([0-9a-fA-F]{1,2})[:.-]?` identically to `eui48 1.1.0`).
+        let start: u64 = pos
+        if pos + 2u64 < n
+            && input[pos] == 0x30u8
+            && input[pos + 1u64] == 0x78u8
+            && HEX_LUT[input[pos + 2u64].to_u64()] != 0xFFu8
+        {
+            start = pos + 2u64
+        }
+
+        let d0: u8 = HEX_LUT[input[start].to_u64()]
+        if d0 == 0xFFu8 {
+            pos += 1u64
+            continue
+        }
+
+        let val: u8 = d0
+        let next_pos: u64 = start + 1u64
+        if next_pos < n {
+            let d1: u8 = HEX_LUT[input[next_pos].to_u64()]
+            if d1 != 0xFFu8 {
+                val = (d0 << 4u8) | d1
+                next_pos += 1u64
+            }
+        }
+
+        // Optional trailing separator `:` (0x3A), `.` (0x2E), or `-` (0x2D)
+        if next_pos < n {
+            let sep: u8 = input[next_pos]
+            if sep == 0x3Au8 || sep == 0x2Eu8 || sep == 0x2Du8 {
+                next_pos += 1u64
+            }
+        }
+
+        if count < EUI48_LEN {
+            eui[count] = val
+        }
+        count += 1u64
+        pos = next_pos
+    }
+
+    if count != EUI48_LEN {
+        fail .InvalidByteCount(count, eui)
+    }
+    MacAddress { bytes: eui }
+}
+
+/// Parse a [[MacAddress]] from a string using exact `eui48 1.1.0` legacy semantics.
+@inline(always)
+pub fn parse_str_compat(input: str) -> MacAddress fails { ParseError } {
+    parse_bytes_compat(input)?
+}
+
+/// Companion method: parse with exact `eui48 1.1.0` legacy semantics from bytes.
+@inline(always)
+pub fn MacAddress.parse_bytes_compat(input: [u8]) -> MacAddress fails { ParseError } {
+    parse_bytes_compat(input)?
+}
+
+/// Companion method: parse with exact `eui48 1.1.0` legacy semantics from string.
+@inline(always)
+pub fn MacAddress.parse_str_compat(input: str) -> MacAddress fails { ParseError } {
+    parse_str_compat(input)?
+}
+
+// ---------------------------------------------------------------------------
+// Strict Fast-Path EUI-64 Parsers (16 / 18 / 19 / 23 bytes)
+// ---------------------------------------------------------------------------
+
+/// Parse 16 contiguous ASCII hex digits at `input[from..from + 16]` via 2 `u64` SWAR loads.
+@inline(always)
+@overflow(wrap)
+priv fn parse_eui64_hex16(input: [u8], from: u64, rel_offset: u64) -> Eui64 fails { ParseError } {
+    let w0: u64 = std.bytes.load_u64_le(input, from)
+    let w1: u64 = std.bytes.load_u64_le(input, from + 8u64)
+    if !swar_is_hex8(w0) || !swar_is_hex8(w1) {
+        fail first_bad_hex(input, from - rel_offset, rel_offset, 16u64)
+    }
+    let n0: u64 = swar_hex8_nibbles(w0)
+    let n1: u64 = swar_hex8_nibbles(w1)
+    let p0: u64 = ((n0 & 0x000F_000F_000F_000Fu64) << 4u64)
+        | ((n0 >> 8u64) & 0x000F_000F_000F_000Fu64)
+    let p1: u64 = ((n1 & 0x000F_000F_000F_000Fu64) << 4u64)
+        | ((n1 >> 8u64) & 0x000F_000F_000F_000Fu64)
+    Eui64 {
+        bytes: [
+            (p0 & 0xFFu64).to_u8(),
+            ((p0 >> 16u64) & 0xFFu64).to_u8(),
+            ((p0 >> 32u64) & 0xFFu64).to_u8(),
+            ((p0 >> 48u64) & 0xFFu64).to_u8(),
+            (p1 & 0xFFu64).to_u8(),
+            ((p1 >> 16u64) & 0xFFu64).to_u8(),
+            ((p1 >> 32u64) & 0xFFu64).to_u8(),
+            ((p1 >> 48u64) & 0xFFu64).to_u8(),
+        ],
+    }
+}
+
+/// Parse 19-byte 4-group EUI-64: `xxxx:xxxx:xxxx:xxxx`, `xxxx.xxxx.xxxx.xxxx`,
+/// or `xxxx-xxxx-xxxx-xxxx` (no mixed separators).
+@inline(always)
+@overflow(wrap)
+priv fn parse_eui64_19(input: [u8], from: u64) -> Eui64 fails { ParseError } {
+    let sep: u8 = input[from + 4u64]
+    if sep != 0x3Au8 && sep != 0x2Eu8 && sep != 0x2Du8 {
+        fail .InvalidSeparator(4u64)
+    }
+    if input[from + 9u64] != sep {
+        fail .InvalidSeparator(9u64)
+    }
+    if input[from + 14u64] != sep {
+        fail .InvalidSeparator(14u64)
+    }
+    let w0: u32 = std.bytes.load_u32_le(input, from)
+    let w1: u32 = std.bytes.load_u32_le(input, from + 5u64)
+    let w2: u32 = std.bytes.load_u32_le(input, from + 10u64)
+    let w3: u32 = std.bytes.load_u32_le(input, from + 15u64)
+    if !swar_is_hex4(w0) || !swar_is_hex4(w1) || !swar_is_hex4(w2) || !swar_is_hex4(w3) {
+        let g: u64 = 0u64
+        while g < 20u64 {
+            let j: u64 = 0u64
+            while j < 4u64 {
+                if HEX_LUT[input[from + g + j].to_u64()] == 0xFFu8 {
+                    fail .InvalidCharacter(g + j)
+                }
+                j += 1u64
+            }
+            g += 5u64
+        }
+        fail .InvalidCharacter(0u64)
+    }
+    let n0: u32 = swar_hex4_nibbles(w0)
+    let n1: u32 = swar_hex4_nibbles(w1)
+    let n2: u32 = swar_hex4_nibbles(w2)
+    let n3: u32 = swar_hex4_nibbles(w3)
+    let p0: u32 = ((n0 & 0x000F_000Fu32) << 4u32) | ((n0 >> 8u32) & 0x000F_000Fu32)
+    let p1: u32 = ((n1 & 0x000F_000Fu32) << 4u32) | ((n1 >> 8u32) & 0x000F_000Fu32)
+    let p2: u32 = ((n2 & 0x000F_000Fu32) << 4u32) | ((n2 >> 8u32) & 0x000F_000Fu32)
+    let p3: u32 = ((n3 & 0x000F_000Fu32) << 4u32) | ((n3 >> 8u32) & 0x000F_000Fu32)
+    Eui64 {
+        bytes: [
+            (p0 & 0xFFu32).to_u8(),
+            ((p0 >> 16u32) & 0xFFu32).to_u8(),
+            (p1 & 0xFFu32).to_u8(),
+            ((p1 >> 16u32) & 0xFFu32).to_u8(),
+            (p2 & 0xFFu32).to_u8(),
+            ((p2 >> 16u32) & 0xFFu32).to_u8(),
+            (p3 & 0xFFu32).to_u8(),
+            ((p3 >> 16u32) & 0xFFu32).to_u8(),
+        ],
+    }
+}
+
+/// Parse 23-byte 8-octet EUI-64: `xx-xx-xx-xx-xx-xx-xx-xx` or `xx:xx:xx:xx:xx:xx:xx:xx`.
+@inline(always)
+priv fn parse_eui64_23(input: [u8], from: u64) -> Eui64 fails { ParseError } {
+    let sep: u8 = input[from + 2u64]
+    if sep != 0x3Au8 && sep != 0x2Du8 {
+        fail .InvalidSeparator(2u64)
+    }
+    let sep_diff: u8 = (input[from + 5u64] ^ sep)
+        | (input[from + 8u64] ^ sep)
+        | (input[from + 11u64] ^ sep)
+        | (input[from + 14u64] ^ sep)
+        | (input[from + 17u64] ^ sep)
+        | (input[from + 20u64] ^ sep)
+    if sep_diff != 0u8 {
+        let s: u64 = 5u64
+        while s < 23u64 {
+            if input[from + s] != sep {
+                fail .InvalidSeparator(s)
+            }
+            s += 3u64
+        }
+        fail .InvalidSeparator(5u64)
+    }
+
+    let out: [u8; 8] = [0u8; 8]
+    let bad: u8 = 0u8
+    let i: u64 = 0u64
+    let p: u64 = from
+    while i < 8u64 {
+        let hi: u8 = HEX_LUT[input[p].to_u64()]
+        let lo: u8 = HEX_LUT[input[p + 1u64].to_u64()]
+        bad |= hi | lo
+        out[i] = ((hi & 0x0Fu8) << 4u8) | (lo & 0x0Fu8)
+        i += 1u64
+        p += 3u64
+    }
+    if (bad & 0xF0u8) != 0u8 {
+        let pos: u64 = 0u64
+        while pos < 23u64 {
+            if HEX_LUT[input[from + pos].to_u64()] == 0xFFu8 {
+                fail .InvalidCharacter(pos)
+            }
+            if HEX_LUT[input[from + pos + 1u64].to_u64()] == 0xFFu8 {
+                fail .InvalidCharacter(pos + 1u64)
+            }
+            pos += 3u64
+        }
+        fail .InvalidCharacter(0u64)
+    }
+    Eui64 { bytes: out }
+}
+
+/// Strictly parse an [[Eui64]] from `input[from..to]` with zero heap allocations.
+///
+/// Accepts:
+/// - `xx-xx-xx-xx-xx-xx-xx-xx` / `xx:xx:xx:xx:xx:xx:xx:xx` (`23` bytes)
+/// - `xxxx:xxxx:xxxx:xxxx` / `xxxx.xxxx.xxxx.xxxx` / `xxxx-xxxx-xxxx-xxxx` (`19` bytes)
+/// - `0xxxxxxxxxxxxxxxxx` (`18` bytes, lowercase `0x`)
+/// - `xxxxxxxxxxxxxxxx` (`16` bytes, bare hex)
+@inline(always)
+pub fn parse_eui64_bytes_range(input: [u8], from: u64, to: u64) -> Eui64 fails { ParseError }
+    requires from <= to && to <= input.len
+{
+    let len: u64 = to - from
+    if len == 23u64 {
+        return parse_eui64_23(input, from)?
+    }
+    if len == 19u64 {
+        return parse_eui64_19(input, from)?
+    }
+    if len == 16u64 {
+        return parse_eui64_hex16(input, from, 0u64)?
+    }
+    if len == 18u64 {
+        if std.bytes.load_u16_le(input, from) != 0x7830u16 {
+            let bad_at: u64 = if input[from] != 0x30u8 { 0u64 } else { 1u64 }
+            fail .InvalidCharacter(bad_at)
+        }
+        return parse_eui64_hex16(input, from + 2u64, 2u64)?
+    }
+    fail .InvalidLength(len)
+}
+
+/// Strictly parse an [[Eui64]] from a byte slice with zero heap allocations.
+@inline(always)
+pub fn parse_eui64_bytes(input: [u8]) -> Eui64 fails { ParseError } {
+    parse_eui64_bytes_range(input, 0u64, input.len())?
+}
+
+/// Strictly parse an [[Eui64]] from a string slice with zero heap allocations.
+@inline(always)
+pub fn parse_eui64_str(input: str) -> Eui64 fails { ParseError } {
+    parse_eui64_bytes_range(input, 0u64, input.len())?
+}
+
+/// Companion method: strictly parse an [[Eui64]] from `input[from..to]`.
+@inline(always)
+pub fn Eui64.parse_bytes_range(input: [u8], from: u64, to: u64) -> Eui64 fails { ParseError }
+    requires from <= to && to <= input.len
+{
+    parse_eui64_bytes_range(input, from, to)?
+}
+
+/// Companion method: strictly parse an [[Eui64]] from a byte slice.
+@inline(always)
+pub fn Eui64.parse_bytes(input: [u8]) -> Eui64 fails { ParseError } {
+    parse_eui64_bytes(input)?
+}
+
+/// Companion method: strictly parse an [[Eui64]] from a string slice.
+@inline(always)
+pub fn Eui64.parse_str(input: str) -> Eui64 fails { ParseError } {
+    parse_eui64_str(input)?
+}
