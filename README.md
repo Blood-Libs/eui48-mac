@@ -1,8 +1,18 @@
 # `eui48_mac` — Pure Blood Zero-Alloc IEEE EUI-48 / MAC-48 & EUI-64 Library
 
-<!-- blood-libs:install:start -->
-> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/eui48-mac@v0.1.0 --name eui48_mac` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).
-<!-- blood-libs:install:end -->
+<!-- blood-libs:header:start -->
+<p align="left"><a href="https://github.com/Blood-Libs/eui48-mac/actions/workflows/ci.yml"><img src="https://github.com/Blood-Libs/eui48-mac/actions/workflows/ci.yml/badge.svg" alt="CI"></a> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/blood-v0026.svg" alt="Blood v0.0.26"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/caps-empty.svg" alt="caps: []"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/unsafe-zero.svg" alt="0 unsafe"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/wasm-freestanding.svg" alt="wasm32 0 imports"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/license-mit.svg" alt="MIT"></p>
+
+> **Install (`Blood v0.0.26`):** `blood pkg add github:Blood-Libs/eui48-mac@v0.1.0 --name eui48_mac`
+> **Docs & Benchmarks:** [blood-libs.github.io/eui48-mac/](https://blood-libs.github.io/eui48-mac/) · **Catalog:** [Blood-Libs Catalog](https://github.com/Blood-Libs/.github/blob/main/CATALOG.md) · **All 340 benchmarks:** [Blood-Libs/benchmarks](https://github.com/Blood-Libs/benchmarks) · **Category:** Web, HTTP & Wire Protocols
+
+| Target | Blood `v0.0.26` | Rust `1.101` | Delta |
+|---|---:|---:|---|
+| Native x86_64 | 0.024 ms | 8.976 ms | **Blood 369.28× faster** |
+| WASM32 `Oz` gz | 3.7 KiB | 286.4 KiB | -99% |
+| Native ELF / RSS | 147.1 KiB / 1608 KiB | 1657.2 KiB / 3212 KiB | -91% ELF |
+| LLVM Tests | 60/60 passed (2.56s) | N/A | `0 failed` |
+<!-- blood-libs:header:end -->
 
 Clean-room, zero-allocation **IEEE EUI-48 (MAC-48) & EUI-64 address library** in
 pure **Blood `v0.0.26`** with full semantic parity against
