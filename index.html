@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>eui48-mac | Blood-Libs Pure Blood Library</title>
+  <meta name="description" content="eui48-mac (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep IEEE EUI-48/MAC-48 &amp; EUI-64 address codec: branchless SWAR hex parser, packed">
+  <link rel="canonical" href="https://blood-libs.github.io/eui48-mac/">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Blood-Libs">
+  <meta property="og:title" content="eui48-mac | Blood-Libs Pure Blood Library">
+  <meta property="og:description" content="eui48-mac (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep IEEE EUI-48/MAC-48 &amp; EUI-64 address codec: branchless SWAR hex parser, packed">
+  <meta property="og:url" content="https://blood-libs.github.io/eui48-mac/">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="eui48-mac | Blood-Libs Pure Blood Library">
+  <meta name="twitter:description" content="eui48-mac (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep IEEE EUI-48/MAC-48 &amp; EUI-64 address codec: branchless SWAR hex parser, packed">
+  <script>(function(){try{var t=localStorage.getItem("blood-libs-theme");if(!t){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+  <link rel="stylesheet" href="./style.css">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "eui48-mac", "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep IEEE EUI-48/MAC-48 & EUI-64 address codec: branchless SWAR hex parser, packed hex-pair formatter, IPv6 SLAAC RFC 4291, @budget(max_heap_allocs: 0) & 100% eui48 1.1.0 parity", "version": "v0.1.0", "programmingLanguage": "Blood", "codeRepository": "https://github.com/Blood-Libs/eui48-mac", "url": "https://blood-libs.github.io/eui48-mac/", "license": "https://opensource.org/licenses/MIT", "keywords": ["blood", "blood-lang", "eui48", "ipv6", "mac-address", "networking", "swar", "wasm32", "zero-alloc", "zero-unsafe"], "dateModified": "2026-12-31"}</script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div id="live-status" class="sr-only" aria-live="polite"></div>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand-group">
+        <a class="brand" href="../"><svg class="brand-mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#161513"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 1 1 7.5 17.5 Z" fill="#9E1B24"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 0 1 16 26.3 Z" fill="#C9333E"/><path d="M16 11 L20 17.2 A4.2 4.2 0 0 1 16 21.8 Z" fill="#F7F6F3" fill-opacity="0.22"/></svg><span>Blood-Libs</span></a>
+        <span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-current">eui48-mac</span>
+      </div>
+      <nav class="site-nav" id="site-nav" aria-label="Primary">
+        <a href="#install">Install</a><a href="#benchmarks">Benchmarks</a><a href="#documentation">Docs</a><a href="#api">API</a><a href="#changelog">Changelog</a><a href="https://github.com/Blood-Libs/eui48-mac" rel="noopener">GitHub</a>
+      </nav>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch to dark theme">
+          <span class="theme-label">Dark</span>
+        </button>
+        <button type="button" class="icon-btn menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="site-nav" aria-label="Toggle navigation menu">
+          Menu
+        </button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    
+    <section class="masthead">
+      <div class="container">
+        <h1>eui48-mac</h1>
+        <p class="masthead-sub">Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep IEEE EUI-48/MAC-48 &amp; EUI-64 address codec: branchless SWAR hex parser, packed hex-pair formatter, IPv6 SLAAC RFC 4291, @budget(max_heap_allocs: 0) &amp; 100% eui48 1.1.0 parity</p>
+        <div class="meta-line"><span>Version <strong class="mono">v0.1.0</strong></span><span>License <strong>MIT</strong></span><span>Purity <strong class="mono">caps: []</strong>, 0 unsafe</span><span>Target <strong class="mono">wasm32-unknown-unknown</strong></span><span>Tests <strong class="tnum">60/60 native passed</strong> (2.56s)</span><span>Upstream <strong>eui48 1.1.0</strong></span></div>
+        <div class="cta-row">
+          <a class="btn-primary" href="https://github.com/Blood-Libs/eui48-mac" rel="noopener">View source on GitHub</a>
+          <a class="btn-quiet" href="https://github.com/Blood-Libs/eui48-mac/releases/tag/v0.1.0" rel="noopener">Release v0.1.0</a>
+          <a class="btn-quiet" href="../benchmarks/">All benchmarks</a>
+        </div>
+      </div>
+    </section>
+
+    <div class="container">
+      <section class="section" id="install">
+        <h2>Install</h2>
+        <p class="section-lead">Requires Blood <span class="mono">v0.0.26</span>. Core library declares <span class="mono">caps: []</span> and uses zero <span class="mono">unsafe</span> blocks.</p>
+        <div class="install-grid">
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">CLI (blood pkg add)</span>
+              <button type="button" class="copy-btn" data-copy="install-cmd" aria-label="Copy install command">Copy</button>
+            </div>
+            <pre><code id="install-cmd"><span class="tok-kw">blood</span> <span class="tok-kw">pkg</span> <span class="tok-kw">add</span> github:Blood-Libs/eui48-mac@v0.1.0 --name eui48_mac</code></pre>
+          </div>
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">package.blood</span>
+              <button type="button" class="copy-btn" data-copy="pkg-blood-snip" aria-label="Copy package.blood snippet">Copy</button>
+            </div>
+            <pre><code id="pkg-blood-snip"><span class="tok-kw">Package</span> {
+    name: <span class="tok-str">&quot;my_app&quot;</span>
+    src: <span class="tok-str">&quot;.&quot;</span>
+    deps: [<span class="tok-kw">Dep</span> { name: <span class="tok-str">&quot;eui48_mac&quot;</span>, caps: [] }]
+    caps: []
+}</code></pre>
+          </div>
+        </div>
+      </section>
+
+      
+        <section class="section" id="benchmarks">
+          <h2>Benchmarks vs Rust 1.101</h2>
+          <p class="section-lead">Measured on AMD Ryzen 9 9950X3D (Ubuntu 24.04, Blood v0.0.26, rustc 1.101.0) with deterministic fixtures and exact FNV-1a parity checksums. Full suite in <a href="../benchmarks/">Blood-Libs Benchmarks</a>.</p>
+          <div class="bench-grid">
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native x86_64 latency</span>
+                <span class="bench-verdict is-blood">Blood 369.28x faster</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:2.0%"></div></div><span class="bar-val">0.024 ms</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">8.976 ms</span></div>
+              <p class="bench-note">128 iters per sample, 15 ABBA rounds, lower is faster.</p>
+            </div>
+            
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">WASM32 freestanding (Node v22 V8)</span>
+                <span class="bench-verdict is-blood">Blood 517.08x faster</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:2.0%"></div></div><span class="bar-val">0.024 ms</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">12.65 ms</span></div>
+              <p class="bench-note">64 iters per sample, 0 host imports, lower is faster.</p>
+            </div>
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native ELF binary size</span>
+                <span class="bench-verdict is-blood">-91% vs Rust</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:8.9%"></div></div><span class="bar-val">147.1 KiB</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">1657.2 KiB</span></div>
+              <p class="bench-note">WASM Oz gzip: <strong>3.7 KiB</strong> vs Rust 286.4 KiB (-99%)</p>
+            </div>
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native peak RSS</span>
+                <span class="bench-verdict is-blood">-50% vs Rust</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:50.1%"></div></div><span class="bar-val">1608 KiB</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">3212 KiB</span></div>
+              <p class="bench-note">Measured with default overflow traps enabled in Blood.</p>
+            </div>
+          </div>
+          
+          <div class="verify-box">
+            <div><span class="verify-label">Fixture size</span><span class="verify-val">13785 bytes</span></div>
+            <div><span class="verify-label">FNV-1a parity checksum</span><span class="verify-val">13650687546670510177</span></div>
+            <div><span class="verify-label">5x liveness scaling</span><span class="verify-val">Blood 4.99x / Rust 4.82x</span></div>
+            <div style="grid-column: 1 / -1;"><span class="verify-label">Fixture SHA-256</span><span class="verify-val">ad30c4fdaa1bf5d286405a725d495c0e465ad4d39fd1c04d31a07a0b9ae27619</span></div>
+          </div>
+          <div class="caveat-box"><strong>Methodology note</strong><p><strong>Blood is 369.28× faster natively</strong> (<code>0.024 ms</code> vs <code>8.976 ms</code>) and <strong>Blood is 517.08× faster in WASM32</strong> (-99% <code>Oz</code> gz), with <code>0 unsafe</code>, <code>caps: []</code>, -91% native ELF, and -50% Peak RSS.</p></div>
+        </section>
+
+      <section class="section" id="documentation">
+        <h2>Documentation</h2>
+        <div class="prose"><p>Clean-room, zero-allocation <strong>IEEE EUI-48 (MAC-48) &amp; EUI-64 address library</strong> in pure <strong>Blood <code>v0.0.26</code></strong> with full semantic parity against <a href="https://github.com/abaumhauer/eui48" rel="noopener"><code>abaumhauer/eui48</code></a> (<code>1.1.0</code>, 1.79M+ downloads, <code>MIT/Apache-2.0</code>), extended with first-class <code>Eui64</code> parsing and formatting, RFC 4291 IPv6 SLAAC Modified EUI-64, RFC 1112 / RFC 2464 multicast predicates, and SWAR + LUT zero-allocation hot paths.</p>
+<h2 id="doc-capabilities-scope">Capabilities &amp; Scope<a class="heading-anchor" href="#doc-capabilities-scope" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Core Value Types (<code>types.blood</code>):</strong></li><li><code>MacAddress</code> (<code>@derive(Copy, Eq, Ord, Hash, Show)</code> over <code>[u8; 6]</code>) and <code>Eui64</code> (<code>@derive(Copy, Eq, Ord, Hash, Show)</code> over <code>[u8; 8]</code>).</li><li>Constructors (<code>new</code>, <code>from_bytes</code>, <code>nil</code>, <code>default</code>, <code>broadcast</code>, <code>from_u64</code>, <code>from_u64_checked</code>, <code>from_oui_nic</code>) and accessors (<code>as_bytes</code>, <code>to_array</code>, <code>to_u64</code>, <code>oui</code>, <code>nic</code>).</li><li>O(1) predicates: <code>is_nil</code>, <code>is_broadcast</code>, <code>is_unicast</code>, <code>is_multicast</code>, <code>is_universal</code>, <code>is_local</code>, <code>is_interface</code>, <code>is_ipv4_multicast</code> (<code>01:00:5e:00:00:00/25</code>), <code>is_ipv6_multicast</code> (<code>33:33::/16</code>), <code>is_eui48_mapped</code>, plus <code>with_local</code> / <code>with_universal</code>.</li><li>IEEE EUI-64 &amp; RFC 4291 IPv6 SLAAC conversions: <code>to_eui64()</code> (inserts <code>0xFF, 0xFE</code>), <code>to_modified_eui64()</code> (flips U/L bit <code>0x02</code> + <code>0xFF, 0xFE</code>), <code>to_ipv6_link_local()</code> (<code>[u8; 16]</code> <code>fe80::/64</code>), and reverse <code>Eui64.to_mac</code> / <code>Eui64.from_modified_to_mac</code>.</li><li><strong>SWAR &amp; 256-Byte LUT Zero-Alloc Parsers (<code>parse.blood</code>):</strong></li><li>Strict zero-allocation parsers (<code>parse_bytes</code>, <code>parse_bytes_range</code>, <code>parse_str</code>) accepting all 5 standard EUI-48 formats (<code>xx-xx-xx-xx-xx-xx</code>, <code>xx:xx:xx:xx:xx:xx</code>, <code>xxxx.xxxx.xxxx</code>, <code>xxxxxxxxxxxx</code>, <code>0xxxxxxxxxxxxx</code>, case-insensitive hex) and all 4 EUI-64 widths (<code>23</code>, <code>19</code>, <code>18</code>, <code>16</code> bytes) while strictly rejecting mixed separators, non-hex characters, malformed prefixes (<code>0X</code>), and invalid lengths.</li><li>Exact <code>eui48 1.1.0</code> legacy compatibility parser (<code>parse_bytes_compat</code>, <code>parse_str_compat</code>) reproducing the exact <code>11..=17</code> length check and <code>(0x)?([0-9a-fA-F]{1,2})[:.-]?</code> scan semantics with zero regex overhead and zero heap allocations.</li><li><strong>Packed-LUT Zero-Alloc Formatters (<code>format.blood</code>):</strong></li><li><code>MacAddress.format_into</code> across all 7 <code>MacAddressFormat</code> variants (<code>Canonical</code>, <code>HexString</code>, <code>UpperCanonical</code>, <code>UpperColon</code>, <code>DotNotation</code>, <code>BareHex</code>, <code>Hexadecimal</code>), plus <code>format_interface_id_into</code> and <code>format_link_local_into</code>.</li><li><code>Eui64.format_into</code> across all 8 <code>Eui64Format</code> variants (<code>Canonical</code>, <code>HexString</code>, <code>UpperCanonical</code>, <code>UpperColon</code>, <code>InterfaceId</code>, <code>DotNotation</code>, <code>BareHex</code>, <code>Hexadecimal</code>) plus <code>format_link_local_into</code>.</li><li>Ergonomic string helpers: <code>to_canonical</code>, <code>to_hex_string</code>, <code>to_colon</code>, <code>to_upper_canonical</code>, <code>to_upper_colon</code>, <code>to_dot_string</code>, <code>to_bare_hex</code>, <code>to_hexadecimal</code>, <code>to_interface_id</code> / <code>to_interfaceid</code>, <code>to_link_local</code>, <code>to_string</code>, <code>to_str</code>.</li></ul>
+<h2 id="doc-design-highlights">Design Highlights<a class="heading-anchor" href="#doc-design-highlights" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Pure &amp; freestanding:</strong> <code>caps: []</code>, <code>0 unsafe</code>, <code>0 extern service</code>, <strong>0 external dependencies</strong> (<code>std</code> only) — compiles identically on native LLVM, BIR VM, and freestanding <code>wasm32-unknown-unknown</code> (<code>0</code> host imports).</li><li><strong>Proven zero-allocation hot paths (<code>@budget(max_heap_allocs: 0)</code>):</strong> <code>parse_bytes</code>, <code>parse_bytes_range</code>, <code>parse_bytes_compat</code>, <code>Eui64.parse_bytes</code>, <code>format_into</code>, <code>Eui64.format_into</code>, <code>format_interface_id_into</code>, and <code>format_link_local_into</code> all pass <code>@budget(max_heap_allocs: 0)</code> verification.</li><li><strong>Verified &amp; fuzz-hardened:</strong> 60 tests across <code>eui48_tests.blood</code> and <code>budget_property_tests.blood</code> porting 100% of upstream <code>eui48 1.1.0</code> tests, exhaustive 256-byte × every-lane SWAR validation, 5 <code>@budget(max_heap_allocs: 0)</code> proofs, 6 <code>std.Tape</code> property tests, and 4 zero-trap fuzz suites.</li></ul>
+<h2 id="doc-installation">Installation<a class="heading-anchor" href="#doc-installation" aria-label="Link to section">#</a></h2>
+<p>Add <code>eui48_mac</code> to your <code>package.blood</code>:</p>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-1" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-1"><span class="tok-kw">Package</span> {
+    name: <span class="tok-str">&quot;my_app&quot;</span>
+    src: <span class="tok-str">&quot;.&quot;</span>
+    deps: [
+        <span class="tok-kw">Dep</span> { name: <span class="tok-str">&quot;eui48_mac&quot;</span>, git: <span class="tok-str">&quot;https://github.com/Blood-Libs/eui48-mac&quot;</span>, tag: <span class="tok-str">&quot;v0.1.0&quot;</span>, caps: [] }
+    ]
+    caps: []
+}</code></pre></div>
+<h2 id="doc-quick-start">Quick Start<a class="heading-anchor" href="#doc-quick-start" aria-label="Link to section">#</a></h2>
+<h3 id="doc-parse-inspect-predicates-format-zero-alloc">Parse, Inspect Predicates &amp; Format (Zero-Alloc)<a class="heading-anchor" href="#doc-parse-inspect-predicates-format-zero-alloc" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-2" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-2"><span class="tok-kw">let</span> mac: eui48_mac.MacAddress = eui48_mac.MacAddress.parse_str(<span class="tok-str">&quot;00:0c:29:68:22:3c&quot;</span>)?
+<span class="tok-kw">assert</span> mac.is_unicast() &amp;&amp; mac.is_universal() &amp;&amp; mac.is_interface()
+<span class="tok-kw">assert</span> mac.oui() == [0x00u8, 0x0Cu8, 0x29u8]
+<span class="tok-kw">assert</span> mac.nic() == [0x68u8, 0x22u8, 0x3Cu8]
+
+<span class="tok-kw">let</span> buf: [<span class="tok-type">u8</span>; <span class="tok-num">32</span>] = [<span class="tok-num">0u8</span>; <span class="tok-num">32</span>]
+<span class="tok-kw">let</span> n1: <span class="tok-type">u64</span> = mac.format_into(.Canonical, <span class="tok-kw">mut</span> buf)?
+<span class="tok-kw">assert</span> std.bytes.eq(buf[<span class="tok-num">0u64</span>..n1], <span class="tok-str">&quot;00-0c-29-68-22-3c&quot;</span>)
+
+<span class="tok-kw">let</span> n2: <span class="tok-type">u64</span> = mac.format_into(.DotNotation, <span class="tok-kw">mut</span> buf)?
+<span class="tok-kw">assert</span> std.bytes.eq(buf[<span class="tok-num">0u64</span>..n2], <span class="tok-str">&quot;000c.2968.223c&quot;</span>)</code></pre></div>
+<h3 id="doc-eui-64-ipv6-slaac-link-local-rfc-4291">EUI-64 &amp; IPv6 SLAAC Link-Local (RFC 4291)<a class="heading-anchor" href="#doc-eui-64-ipv6-slaac-link-local-rfc-4291" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-3" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-3"><span class="tok-kw">let</span> mac: eui48_mac.MacAddress = eui48_mac.MacAddress.parse_str(<span class="tok-str">&quot;12:34:56:AB:CD:EF&quot;</span>)?
+<span class="tok-kw">let</span> mod64: eui48_mac.Eui64 = mac.to_modified_eui64()
+<span class="tok-kw">assert</span> mod64.to_interface_id() == <span class="tok-str">&quot;1034:56ff:feab:cdef&quot;</span>
+<span class="tok-kw">assert</span> mac.to_link_local() == <span class="tok-str">&quot;fe80::1034:56ff:feab:cdef&quot;</span>
+<span class="tok-kw">assert</span> mod64.from_modified_to_mac() == .Some(mac)
+
+<span class="tok-kw">let</span> ipv6_bytes: [<span class="tok-type">u8</span>; <span class="tok-num">16</span>] = mac.to_ipv6_link_local()
+<span class="tok-kw">assert</span> ipv6_bytes[<span class="tok-num">0u64</span>] == 0xFEu8 &amp;&amp; ipv6_bytes[<span class="tok-num">1u64</span>] == 0x80u8</code></pre></div>
+<h2 id="doc-parity-coverage-vs-upstream-eui48-110">Parity &amp; Coverage vs Upstream <code>eui48 1.1.0</code><a class="heading-anchor" href="#doc-parity-coverage-vs-upstream-eui48-110" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Capability</th><th>Upstream <code>eui48 1.1.0</code></th><th><code>eui48_mac</code> <code>v0.1.0</code></th></tr></thead><tbody><tr><td><code>MacAddress</code> (<code>[u8; 6]</code>, <code>Copy</code>, <code>Eq</code>, <code>Ord</code>, <code>Hash</code>, <code>Default</code>)</td><td>Yes</td><td>Yes (<code>+ Show</code>, <code>to_u64</code>/<code>from_u64</code>)</td></tr><tr><td><code>new</code>, <code>from_bytes</code>, <code>nil</code>, <code>broadcast</code>, <code>as_bytes</code>, <code>to_array</code></td><td>Yes</td><td>Yes (<code>+ oui</code>, <code>nic</code>, <code>from_oui_nic</code>)</td></tr><tr><td>Predicates (<code>is_nil</code>, <code>is_broadcast</code>, <code>is_unicast</code>, <code>is_multicast</code>, <code>is_universal</code>, <code>is_local</code>)</td><td>Yes</td><td>Yes (<code>+ is_interface</code>, <code>is_ipv4_multicast</code>, <code>is_ipv6_multicast</code>)</td></tr><tr><td><code>MacAddressFormat</code> (<code>Canonical</code>, <code>HexString</code>, <code>DotNotation</code>, <code>Hexadecimal</code>)</td><td>Yes</td><td>Yes (<code>+ UpperCanonical</code>, <code>UpperColon</code>, <code>BareHex</code>)</td></tr><tr><td><code>to_canonical</code>, <code>to_hex_string</code>, <code>to_dot_string</code>, <code>to_hexadecimal</code>, <code>to_interfaceid</code>, <code>to_link_local</code></td><td>Yes (allocating <code>format!</code>)</td><td>Yes (<code>+ zero-alloc format_into</code>)</td></tr><tr><td><code>parse_str</code> / <code>parse_bytes</code> (strict IEEE / Cisco / bare / <code>0x</code>)</td><td>Regex <code>(0x)?([0-9a-fA-F]{1,2})[:.-]?</code> (accepts mixed seps &amp; garbage)</td><td>Strict SWAR/LUT zero-alloc <code>parse_bytes</code>/<code>parse_str</code> + exact legacy <code>parse_bytes_compat</code>/<code>parse_str_compat</code></td></tr><tr><td>First-class <code>Eui64</code> parser, formatter &amp; RFC 4291 SLAAC <code>[u8; 16]</code></td><td>Type alias <code>[u8; 8]</code> only</td><td>Full <code>Eui64</code> struct, 4 input widths, 8 formats, <code>to_eui64</code>, <code>to_modified_eui64</code>, <code>to_ipv6_link_local</code></td></tr><tr><td><code>serde</code> / <code>rustc-serialize</code> / <code>disp_hexstring</code> feature flags</td><td>Optional Cargo features</td><td>Out of scope (pure core, zero external deps)</td></tr></tbody></table></div>
+<h2 id="doc-known-limitations">Known Limitations<a class="heading-anchor" href="#doc-known-limitations" aria-label="Link to section">#</a></h2>
+<ul><li>Optional third-party Rust ecosystem integrations (<code>serde</code>, <code>serde_bytes</code>, <code>rustc-serialize</code>) and compile-time feature toggles (<code>disp_hexstring</code>) are intentionally omitted to keep <code>eui48_mac</code> dependency-free (<code>std</code> only); callers choose any output representation explicitly via <code>MacAddressFormat</code>.</li><li>By default, <code>parse_str</code> / <code>parse_bytes</code> enforces strict IEEE/Cisco/bare/<code>0x</code> syntax (rejecting mixed separators, single-digit octets, and surrounding garbage such as <code>&quot;!0x00000000000&quot;</code>). Callers requiring exact legacy <code>eui48 1.1.0</code> regex leniency can use <code>parse_str_compat</code> / <code>parse_bytes_compat</code>.</li></ul>
+<h2 id="doc-benchmarks-blood-v0026-pkg-v010-vs-rust-1101">Benchmarks (Blood <code>v0.0.26</code> / pkg <code>v0.1.0</code> vs Rust <code>1.101</code>)<a class="heading-anchor" href="#doc-benchmarks-blood-v0026-pkg-v010-vs-rust-1101" aria-label="Link to section">#</a></h2>
+<p>Measured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/<code>wasm-ld</code> 18.1.3, <code>rustc 1.101.0</code>, Node.js v22.24.0 V8, <code>wasm-opt</code> 108, <code>gzip -9 -n</code>) against <code>eui48</code> 1.1.0 using identical fixtures, identical FNV-1a 64-bit output checksums (<code>13650687546670510177</code>), ABBA interleaving, and <code>5×</code> liveness gates. Full harness and all 290 libraries: <a href="../benchmarks/"><code>Blood-Libs/benchmarks</code></a>.</p>
+<p><strong>Workload:</strong> 283-eui48-mac Benchmark Workload (IEEE EUI-48 / MAC-48 Parsing, Predicates &amp; 3-Mode Formatting)</p>
+<div class="table-wrap"><table><thead><tr><th>Metric</th><th class="num">Blood <code>v0.0.26</code> (<code>0 unsafe</code>)</th><th class="num">Rust <code>1.101</code> (<code>lto=fat</code>)</th><th>Comparison</th></tr></thead><tbody><tr><td><strong>Native x86_64 speed</strong> (median, 15 ABBA)</td><td class="num">0.024 ms/call</td><td class="num">8.976 ms/call</td><td><strong>Blood 369.28× faster</strong></td></tr><tr><td><strong>Native Peak RSS</strong> (<code>/usr/bin/time -v</code>)</td><td class="num">1608 KiB</td><td class="num">3212 KiB</td><td>-50%</td></tr><tr><td><strong>Native ELF binary</strong> (stripped release)</td><td class="num">147.1 KiB</td><td class="num">1657.2 KiB</td><td>-91%</td></tr><tr><td><strong>Release build time</strong> (cold)</td><td class="num">2.8s</td><td class="num">10.6s</td><td>3.8× faster Blood build</td></tr><tr><td><strong>WASM32 speed</strong> (Node V8, 0 host imports)</td><td class="num">0.024 ms/call</td><td class="num">12.651 ms/call</td><td><strong>Blood 517.08× faster</strong></td></tr><tr><td><strong>WASM32 <code>speed</code> size</strong> (raw / <code>gzip -9 -n</code>)</td><td class="num">7.6 KiB / <strong>3.4 KiB</strong></td><td class="num">1008.1 KiB / 326.4 KiB</td><td>-99% gzip</td></tr><tr><td><strong>WASM32 <code>size + wasm-opt -Oz</code></strong> (raw / gz)</td><td class="num">6.3 KiB / <strong>3.7 KiB</strong></td><td class="num">800.6 KiB / 286.4 KiB</td><td>-99% gzip</td></tr><tr><td><strong>Native LLVM test suite</strong> (<code>--engine native</code>)</td><td class="num"><code>ok listed=0 picked=60 executed=60 passed=60 failed=0 skipped=0 refused=0</code> (2.56s)</td><td class="num">—</td><td>0 failed, 0 refused</td></tr></tbody></table></div>
+<blockquote><p><strong>Honest note:</strong> <strong>Blood is 369.28× faster natively</strong> (<code>0.024 ms</code> vs <code>8.976 ms</code>) and <strong>Blood is 517.08× faster in WASM32</strong> (-99% <code>Oz</code> gz), with <code>0 unsafe</code>, <code>caps: []</code>, -91% native ELF, and -50% Peak RSS.</p></blockquote>
+<h2 id="doc-credits-license">Credits &amp; License<a class="heading-anchor" href="#doc-credits-license" aria-label="Link to section">#</a></h2>
+<ul><li>Licensed under the <strong>MIT License</strong> (see <a href="https://github.com/Blood-Libs/eui48-mac/blob/main/LICENSE" rel="noopener"><code>LICENSE</code></a>).</li><li>Upstream attribution and specification notes are documented in <a href="https://github.com/Blood-Libs/eui48-mac/blob/main/NOTICE.md" rel="noopener"><code>NOTICE.md</code></a>.</li></ul></div>
+      </section>
+
+      
+    <section class="section" id="api">
+      <h2>API &amp; Modules</h2>
+      <p class="section-lead">6 Blood files, 2,818 LOC, 10 public functions, and 10 public types/constants extracted directly from <span class="mono">main</span>.</p>
+      
+      <div class="toolbar">
+        <div class="field field-search">
+          <label for="mod-search">Filter modules and symbols</label>
+          <input id="mod-search" class="input" type="search" placeholder="Search file path, pub fn, struct, enum..." autocomplete="off">
+        </div>
+      </div>
+      <div class="results-bar">
+        <span id="mod-count">Showing 5 of 5 files</span>
+      </div>
+      <div class="module-list" id="mod-list">
+        <details class="module-row" data-search="format.blood pub fn format_into(m: macaddress, fmt: macaddressformat, mut out: [u8]) -&gt; u64 fails pub fn format_eui64_into(e: eui64, fmt: eui64format, mut out: [u8]) -&gt; u64 fails "><summary><span class="mod-file">format.blood</span><span class="mod-meta mod-hide-sm">467 LOC</span><span class="mod-meta mod-hide-sm">0 types</span><span class="mod-meta">2 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> format_into(m: MacAddress, fmt: MacAddressFormat, <span class="tok-kw">mut</span> out: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">u64</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> format_eui64_into(e: Eui64, fmt: Eui64Format, <span class="tok-kw">mut</span> out: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">u64</span> <span class="tok-kw">fails</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/eui48-mac/blob/main/format.blood" rel="noopener">View format.blood on GitHub</a></p></div></details><details class="module-row" data-search="parse.blood pub fn parse_bytes_range(input: [u8], from: u64, to: u64) -&gt; macaddress fails pub fn parse_bytes(input: [u8]) -&gt; macaddress fails pub fn parse_str(input: str) -&gt; macaddress fails pub fn parse_bytes_compat(input: [u8]) -&gt; macaddress fails pub fn parse_str_compat(input: str) -&gt; macaddress fails pub fn parse_eui64_bytes_range(input: [u8], from: u64, to: u64) -&gt; eui64 fails pub fn parse_eui64_bytes(input: [u8]) -&gt; eui64 fails pub fn parse_eui64_str(input: str) -&gt; eui64 fails "><summary><span class="mod-file">parse.blood</span><span class="mod-meta mod-hide-sm">583 LOC</span><span class="mod-meta mod-hide-sm">0 types</span><span class="mod-meta">8 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_bytes_range(input: [<span class="tok-type">u8</span>], from: <span class="tok-type">u64</span>, to: <span class="tok-type">u64</span>) -&gt; MacAddress <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_bytes(input: [<span class="tok-type">u8</span>]) -&gt; MacAddress <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_str(input: <span class="tok-type">str</span>) -&gt; MacAddress <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_bytes_compat(input: [<span class="tok-type">u8</span>]) -&gt; MacAddress <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_str_compat(input: <span class="tok-type">str</span>) -&gt; MacAddress <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_eui64_bytes_range(input: [<span class="tok-type">u8</span>], from: <span class="tok-type">u64</span>, to: <span class="tok-type">u64</span>) -&gt; Eui64 <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_eui64_bytes(input: [<span class="tok-type">u8</span>]) -&gt; Eui64 <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_eui64_str(input: <span class="tok-type">str</span>) -&gt; Eui64 <span class="tok-kw">fails</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/eui48-mac/blob/main/parse.blood" rel="noopener">View parse.blood on GitHub</a></p></div></details><details class="module-row" data-search="types.blood  pub const eui48_len pub const eui64_len pub const ipv6_len pub const max_eui48_u64 pub enum parseerror pub struct formaterror pub enum macaddressformat pub enum eui64format pub struct macaddress pub struct eui64"><summary><span class="mod-file">types.blood</span><span class="mod-meta mod-hide-sm">633 LOC</span><span class="mod-meta mod-hide-sm">10 types</span><span class="mod-meta">0 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> EUI48_LEN</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> EUI64_LEN</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> IPV6_LEN</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> MAX_EUI48_U64</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> ParseError</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> FormatError</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> MacAddressFormat</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> Eui64Format</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> MacAddress</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> Eui64</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/eui48-mac/blob/main/types.blood" rel="noopener">View types.blood on GitHub</a></p></div></details><details class="module-row" data-search="budget_property_tests.blood test suite"><summary><span class="mod-file">budget_property_tests.blood</span><span class="mod-meta mod-hide-sm">400 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/eui48-mac/blob/main/budget_property_tests.blood" rel="noopener">View budget_property_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="eui48_tests.blood test suite"><summary><span class="mod-file">eui48_tests.blood</span><span class="mod-meta mod-hide-sm">735 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/eui48-mac/blob/main/eui48_tests.blood" rel="noopener">View eui48_tests.blood on GitHub</a></p></div></details>
+      </div>
+    </section>
+
+      
+        <section class="section" id="changelog">
+          <h2>Changelog</h2>
+          <div class="prose"><p>All notable changes to <code>eui48_mac</code> (<code>Blood-Libs/eui48-mac</code>) are documented here.</p>
+<h2 id="chg-010---2026-12-31">[0.1.0] - 2026-12-31<a class="heading-anchor" href="#chg-010---2026-12-31" aria-label="Link to section">#</a></h2>
+<h3 id="chg-added">Added<a class="heading-anchor" href="#chg-added" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Core EUI-48 &amp; EUI-64 Types (<code>types.blood</code>):</strong> <code>MacAddress</code> (<code>[u8; 6]</code>) and <code>Eui64</code> (<code>[u8; 8]</code>) with <code>@derive(Copy, Eq, Ord, Hash, Show)</code>, <code>EUI48_LEN</code>, <code>EUI64_LEN</code>, <code>IPV6_LEN</code>, <code>MAX_EUI48_U64</code>, <code>MacAddressFormat</code> (7 variants), <code>Eui64Format</code> (8 variants), zero-alloc <code>ParseError</code> and <code>FormatError</code>, O(1) IEEE 802 / RFC 1112 / RFC 2464 predicates (<code>is_nil</code>, <code>is_broadcast</code>, <code>is_unicast</code>, <code>is_multicast</code>, <code>is_universal</code>, <code>is_local</code>, <code>is_interface</code>, <code>is_ipv4_multicast</code>, <code>is_ipv6_multicast</code>, <code>is_eui48_mapped</code>), <code>oui</code>/<code>nic</code>/ <code>to_u64</code>/<code>from_u64</code>, EUI-64 encapsulation (<code>to_eui64</code>), RFC 4291 SLAAC Modified EUI-64 (<code>to_modified_eui64</code>), and 16-byte IPv6 link-local derivation (<code>to_ipv6_link_local</code>).</li><li><strong>SWAR &amp; LUT Zero-Alloc Parsers (<code>parse.blood</code>):</strong> branchless 8-byte and 4-byte SWAR ASCII hex validation/decoding + 256-byte <code>HEX_LUT</code> for strict EUI-48 (<code>12</code>/<code>14</code>/<code>17</code> bytes) and EUI-64 (<code>16</code>/<code>18</code>/<code>19</code>/<code>23</code> bytes) parsing (<code>parse_bytes</code>, <code>parse_bytes_range</code>, <code>parse_str</code>, <code>Eui64.parse_bytes</code>, <code>Eui64.parse_bytes_range</code>, <code>Eui64.parse_str</code>), plus zero-allocation legacy <code>eui48 1.1.0</code> compatibility parser (<code>parse_bytes_compat</code>, <code>parse_str_compat</code>).</li><li><strong>Packed LUT Zero-Alloc Formatters (<code>format.blood</code>):</strong> <code>format_into</code>, <code>format_interface_id_into</code>, <code>format_link_local_into</code>, and <code>Eui64.format_into</code> using 512-byte packed hex-pair LUTs and <code>u64</code>/<code>u32</code>/<code>u16</code> unaligned slice stores, plus ergonomic string helpers (<code>to_canonical</code>, <code>to_hex_string</code>, <code>to_colon</code>, <code>to_upper_canonical</code>, <code>to_upper_colon</code>, <code>to_dot_string</code>, <code>to_bare_hex</code>, <code>to_hexadecimal</code>, <code>to_interface_id</code>, <code>to_interfaceid</code>, <code>to_link_local</code>, <code>to_string</code>, <code>to_str</code>).</li><li><strong>Verification Suite:</strong> 60 tests across <code>eui48_tests.blood</code> and <code>budget_property_tests.blood</code> porting 100% of upstream <code>eui48 1.1.0</code> tests, exhaustive 256-byte × every-lane SWAR proofs, 5 <code>@budget(max_heap_allocs: 0)</code> proofs, 6 <code>std.Tape</code> property tests, and 4 zero-trap fuzz suites.</li></ul></div>
+        </section>
+
+      <section class="section" id="related">
+        <h2>Related Packages</h2>
+        <p class="section-lead">Category: Wire &amp; Network Protocols. Topics: blood, blood-lang, eui48, ipv6, mac-address, networking, swar, wasm32, zero-alloc, zero-unsafe.</p>
+        <div class="related-grid"><a class="pkg-card" href="../ipnet-cidr/"><div class="pkg-card-top"><span class="pkg-name">ipnet-cidr</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">IPv4/IPv6 CIDR network arithmetic codec: RFC 5952 IPv6/IPv4 parsers, with_netmask, supernet/subnets/hosts zero-alloc iterators, radix-sorted route aggregation &amp; RFC 6890 predicates</p></a><a class="pkg-card" href="../pcap-ether/"><div class="pkg-card-top"><span class="pkg-name">pcap-ether</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">Zero-alloc Ethernet II / 802.1Q VLAN / ARP / IPv4 / IPv6 / TCP / UDP / ICMPv4/v6 packet dissector &amp; builder plus PCAP and PCAPNG reader/writer</p></a><a class="pkg-card" href="../bgp-mrt-wire/"><div class="pkg-card-top"><span class="pkg-name">bgp-mrt-wire</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">RFC 4271 BGP-4 &amp; RFC 6396/8050 MRT binary routing codec: OPEN/UPDATE/NOTIFICATION/KEEPALIVE, MP-BGP, Communities, TABLE_DUMP_V2 &amp; BGP4MP</p></a><a class="pkg-card" href="../socks-proxy-wire/"><div class="pkg-card-top"><span class="pkg-name">socks-proxy-wire</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">Zero-alloc HAProxy PROXY Protocol v1/v2 (+ all TLVs &amp; CRC32C) and SOCKS4/4a/5 (RFC 1928/1929 + UDP) sans-I/O wire codec</p></a><a class="pkg-card" href="../rtp-rtcp/"><div class="pkg-card-top"><span class="pkg-name">rtp-rtcp</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">Zero-alloc WebRTC RTP (RFC 3550/5285/8285 One/Two-Byte extensions) &amp; RTCP compound (SR/RR/SDES/BYE/APP/NACK/TWCC/PLI/SLI/FIR/REMB/XR) codec</p></a><a class="pkg-card" href="../snmp-ber/"><div class="pkg-card-top"><span class="pkg-name">snmp-ber</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">ASN.1 BER + SNMP v1/v2c/v3 (RFC 1157/3416/3412/3414) codec: inline OID, all 16 SMI/v2 types, TrapV1/GetBulk/USM ScopedPDU &amp; BER encoder</p></a></div>
+        <nav class="pager" aria-label="Adjacent packages"><a href="../ssri-integrity/"><span class="pager-dir">Previous package</span><span class="pager-name">ssri-integrity</span></a><a class="next" href="../osc-wire/"><span class="pager-dir">Next package</span><span class="pager-name">osc-wire</span></a></nav>
+      </section>
+    </div>
+    
+  </main>
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>Blood-Libs</strong>: pure Blood (<span class="mono">caps: []</span>, 0 unsafe, freestanding <span class="mono">wasm32-unknown-unknown</span>) libraries.
+        <br>Updated 2027-01-01. Package license: MIT.
+      </div>
+      <div class="footer-links">
+        <a href="../">Catalog</a>
+        <a href="../benchmarks/" >Benchmarks</a>
+        <a href="./llms.txt">llms.txt</a>
+        <a href="https://github.com/Blood-Libs" rel="noopener">GitHub Org</a>
+      </div>
+    </div>
+  </footer>
+  <script src="./app.js" defer></script>
+</body>
+</html>
